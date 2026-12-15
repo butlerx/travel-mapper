@@ -5689,9 +5689,9 @@ checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
 
 [[package]]
 name = "tower-telemetry"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f836961fd2e977bcb3a6bbebf71bd8953b455540e077c57846207ce564d048a3"
+checksum = "44c72bd32f6ed7089ac24c8622530f6bb29175e0ace14135835714652afc3bf6"
 dependencies = [
  "axum",
  "bytes",
