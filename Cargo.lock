@@ -2988,16 +2988,6 @@ checksum = "f8ca58f447f06ed17d5fc4043ce1b10dd205e060fb3ce5b979b8ed8e59ff3f79"
 
 [[package]]
 name = "metrics"
-version = "0.24.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "89550ee9f79e88fef3119de263694973a8adb26c21d75322164fb8c493039fe2"
-dependencies = [
- "portable-atomic",
- "rapidhash",
-]
-
-[[package]]
-name = "metrics"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eb1b882a87a42420c952fbb7173ff4fa5d380b51eb26c95bf77435811201db7a"
@@ -3019,7 +3009,7 @@ dependencies = [
  "hyper-util",
  "indexmap",
  "ipnet",
- "metrics 0.25.1",
+ "metrics",
  "metrics-util",
  "quanta",
  "thiserror 2.0.21",
@@ -3051,7 +3041,7 @@ dependencies = [
  "crossbeam-utils",
  "hashbrown 0.17.2",
  "loom",
- "metrics 0.25.1",
+ "metrics",
  "quanta",
  "rand 0.10.4",
  "rand_xoshiro",
@@ -5725,15 +5715,15 @@ checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
 
 [[package]]
 name = "tower-telemetry"
-version = "0.3.1"
+version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "44c72bd32f6ed7089ac24c8622530f6bb29175e0ace14135835714652afc3bf6"
+checksum = "3113feec9b2aa498e5f284814289da24aabf4b7e23b0b91e75457308b7b62bdd"
 dependencies = [
  "axum",
  "bytes",
  "http 1.4.0",
  "http-body 1.0.1",
- "metrics 0.24.6",
+ "metrics",
  "metrics-process",
  "nix",
  "opentelemetry",
