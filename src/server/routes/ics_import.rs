@@ -6,7 +6,11 @@ use crate::{
         hops::{BoatDetail, FlightDetail, ManualDetail, RailDetail, TransportDetail, TravelType},
     },
     integrations::ics_import::{ParsedJourney, parse_ics},
-    server::{AppState, extractors::AuthUser, extractors::FormOrJson},
+    server::{
+        AppState,
+        error::AppError,
+        extractors::{AuthUser, FormOrJson, FormOrJsonRejection},
+    },
 };
 use axum::{
     extract::State,
@@ -29,8 +33,16 @@ pub struct ImportIcsForm {
 pub async fn handler(
     State(state): State<AppState>,
     auth: AuthUser,
-    FormOrJson(form): FormOrJson<ImportIcsForm>,
+    body: Result<FormOrJson<ImportIcsForm>, FormOrJsonRejection>,
 ) -> Response {
+    // The calendar import endpoint has always returned JSON for extraction errors.
+    let form = match body {
+        Ok(FormOrJson(form)) => form,
+        Err(FormOrJsonRejection::Invalid(err, _)) => return err.into_response(),
+        Err(FormOrJsonRejection::Body(err)) => {
+            return AppError::BodyRead(axum::Error::new(err)).into_response();
+        }
+    };
     match import_from_url(&state, auth.user_id, &form.url).await {
         Ok(count) => Redirect::to(&format!("/settings?ics={count}")).into_response(),
         Err(msg) => {

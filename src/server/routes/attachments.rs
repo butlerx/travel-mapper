@@ -1,4 +1,7 @@
-use super::ErrorResponse;
+use super::openapi::Operation;
+use super::output::{
+    BadRequest, Failure, Internal, NotFound, Output, Web, internal, response_enum,
+};
 use crate::{
     db,
     server::{
@@ -8,7 +11,6 @@ use crate::{
         routes::{ResponseFormat, negotiate_format},
     },
 };
-use aide::transform::TransformOperation;
 use axum::{
     Json,
     body::Body,
@@ -20,6 +22,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 use std::path::PathBuf;
 use tokio::fs;
+use travel_mapper_macros::api_route;
 use uuid::Uuid;
 
 const MAX_FILE_SIZE: u64 = 10 * 1024 * 1024; // 10 MB
@@ -158,15 +161,59 @@ pub async fn upload_handler(
     }
 }
 
+pub(crate) struct Download {
+    content_type: String,
+    data: Vec<u8>,
+}
+
+impl IntoResponse for Download {
+    fn into_response(self) -> Response {
+        (
+            [
+                (header::CONTENT_TYPE, self.content_type.as_str()),
+                (header::CACHE_CONTROL, "private, max-age=86400"),
+            ],
+            Body::from(self.data),
+        )
+            .into_response()
+    }
+}
+
+impl Output for Download {
+    fn document(op: &mut Operation) {
+        op.file();
+    }
+}
+
+response_enum! {
+    pub(crate) enum AttachmentError {
+        Invalid(BadRequest),
+        NotFound(NotFound),
+        StorageDisabled(Failure<501>),
+        Internal(Internal),
+    }
+}
+
+fn attachment_error(error: AppError, format: ResponseFormat) -> AttachmentError {
+    match error {
+        AppError::StorageDisabled => Failure::<501>::new(error.public_message(), format).into(),
+        AppError::MissingField(_) => BadRequest::new(error.public_message(), format).into(),
+        _ => internal(error, format).into(),
+    }
+}
+
+/// Download an attachment.
+///
+/// The response contains the original file bytes with the stored `Content-Type`.
+#[api_route("/journeys/{id}/attachments/{attachment_id}", get, tag = "attachments")]
 pub async fn serve_handler(
     State(state): State<AppState>,
     auth: AuthUser,
     Path((journey_id, attachment_id)): Path<(i64, i64)>,
-) -> Response {
-    match serve_inner(state, auth, journey_id, attachment_id).await {
-        Ok(resp) => resp,
-        Err(err) => err.into_response(),
-    }
+) -> Result<Download, AttachmentError> {
+    serve_inner(state, auth, journey_id, attachment_id)
+        .await
+        .map_err(|error| attachment_error(error, ResponseFormat::Json))
 }
 
 async fn serve_inner(
@@ -174,7 +221,7 @@ async fn serve_inner(
     auth: AuthUser,
     journey_id: i64,
     attachment_id: i64,
-) -> Result<Response, AppError> {
+) -> Result<Download, AppError> {
     let base_path = require_storage_path(&state)?;
 
     let row = db::attachments::GetById {
@@ -192,37 +239,30 @@ async fn serve_inner(
     let full_path = base_path.join(&row.storage_path);
     let data = fs::read(&full_path).await?;
 
-    Ok((
-        StatusCode::OK,
-        [
-            (header::CONTENT_TYPE, row.content_type.as_str()),
-            (header::CACHE_CONTROL, "private, max-age=86400"),
-        ],
-        Body::from(data),
-    )
-        .into_response())
+    Ok(Download {
+        content_type: row.content_type,
+        data,
+    })
 }
 
-/// `OpenAPI` metadata for the download attachment endpoint.
-pub fn serve_handler_docs(op: TransformOperation) -> TransformOperation {
-    op.summary("Download an attachment")
-        .description("Serve the raw file for a specific attachment.")
-        .tag("attachments")
-        .response_with::<200, (), _>(|res| res.description("File content"))
-        .response_with::<404, Json<ErrorResponse>, _>(|res| res.description("Attachment not found"))
-}
-
+/// Delete an attachment.
+///
+/// The server removes the attachment record and its stored file.
+#[api_route(
+    "/journeys/{id}/attachments/{attachment_id}",
+    delete,
+    tag = "attachments"
+)]
 pub async fn delete_handler(
     State(state): State<AppState>,
     auth: AuthUser,
     headers: HeaderMap,
     Path((journey_id, attachment_id)): Path<(i64, i64)>,
-) -> Response {
+) -> Result<Web<Json<super::StatusResponse>>, AttachmentError> {
     let format = negotiate_format(&headers);
-    match delete_inner(state, auth, journey_id, attachment_id, format).await {
-        Ok(resp) => resp,
-        Err(err) => err.into_format_response(format),
-    }
+    delete_inner(state, auth, journey_id, attachment_id, format)
+        .await
+        .map_err(|error| attachment_error(error, format))
 }
 
 async fn delete_inner(
@@ -231,7 +271,7 @@ async fn delete_inner(
     journey_id: i64,
     attachment_id: i64,
     format: ResponseFormat,
-) -> Result<Response, AppError> {
+) -> Result<Web<Json<super::StatusResponse>>, AppError> {
     let base_path = require_storage_path(&state)?;
 
     let row = db::attachments::GetById {
@@ -260,62 +300,31 @@ async fn delete_inner(
     }
 
     match format {
-        ResponseFormat::Html => {
-            Ok(axum::response::Redirect::to(&format!("/journeys/{journey_id}")).into_response())
-        }
-        _ => Ok((
-            StatusCode::OK,
-            Json(serde_json::json!({"status": "deleted"})),
-        )
-            .into_response()),
+        ResponseFormat::Html => Ok(Web::redirect(&format!("/journeys/{journey_id}"))),
+        _ => Ok(Web::Data(Json(super::StatusResponse {
+            status: "deleted".to_owned(),
+        }))),
     }
 }
 
-/// `OpenAPI` metadata for the delete attachment endpoint.
-pub fn delete_handler_docs(op: TransformOperation) -> TransformOperation {
-    op.summary("Delete an attachment")
-        .description("Remove an attachment and its file from storage.")
-        .tag("attachments")
-        .response_with::<200, Json<super::StatusResponse>, _>(|res| {
-            res.description("Attachment deleted")
-        })
-        .response_with::<404, Json<ErrorResponse>, _>(|res| res.description("Attachment not found"))
-}
-
+/// List attachments for a journey.
+///
+/// Returns metadata for each attachment associated with the selected journey.
+#[api_route("/journeys/{id}/attachments", get, tag = "attachments")]
 pub async fn list_handler(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(journey_id): Path<i64>,
-) -> Response {
-    match list_inner(state, auth, journey_id).await {
-        Ok(resp) => resp,
-        Err(err) => err.into_response(),
-    }
-}
-
-async fn list_inner(
-    state: AppState,
-    auth: AuthUser,
-    journey_id: i64,
-) -> Result<Response, AppError> {
+) -> Result<Json<Vec<AttachmentResponse>>, Internal> {
     let rows = db::attachments::GetByHopId {
         hop_id: journey_id,
         user_id: auth.user_id,
     }
     .execute(&state.db)
-    .await?;
+    .await
+    .map_err(|error| internal(error, ResponseFormat::Json))?;
 
     let response: Vec<AttachmentResponse> =
         rows.into_iter().map(AttachmentResponse::from).collect();
-    Ok((StatusCode::OK, Json(response)).into_response())
-}
-
-/// `OpenAPI` metadata for the list attachments endpoint.
-pub fn list_handler_docs(op: TransformOperation) -> TransformOperation {
-    op.summary("List attachments for a journey")
-        .description("Return all attachments associated with a journey.")
-        .tag("attachments")
-        .response_with::<200, Json<Vec<AttachmentResponse>>, _>(|res| {
-            res.description("Attachment list")
-        })
+    Ok(Json(response))
 }

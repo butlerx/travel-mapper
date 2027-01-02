@@ -121,11 +121,11 @@ outputs     = ["static/wasm/map_wasm_bg.wasm", "static/wasm/map_wasm.js"]
 description = "Bundle TypeScript map modules into static JS"
 run         = [
   "esbuild client/map.ts client/stats-map.ts client/journey-map.ts client/trip-map.ts --bundle --format=esm --outdir=static/js --external:/static/wasm/* --target=es2022",
-  "esbuild client/nav.ts client/push.ts client/add-journey.ts client/auto-submit.ts client/settings-copy.ts client/sw-register.ts client/edit-panel.ts client/trip-detail.ts client/upcoming-poll.ts client/shared-journey-poll.ts --bundle --format=iife --outdir=static/js --target=es2022",
+  "esbuild client/docs.ts client/nav.ts client/push.ts client/add-journey.ts client/auto-submit.ts client/settings-copy.ts client/sw-register.ts client/edit-panel.ts client/trip-detail.ts client/upcoming-poll.ts client/shared-journey-poll.ts --bundle --format=iife --outdir=static/js --target=es2022",
 ]
 depends     = ["wasm:build"]
 sources     = ["client/**/*.ts"]
-outputs     = ["static/js/map.js", "static/js/stats-map.js", "static/js/journey-map.js", "static/js/trip-map.js", "static/js/nav.js", "static/js/push.js", "static/js/add-journey.js", "static/js/auto-submit.js", "static/js/settings-copy.js", "static/js/sw-register.js", "static/js/edit-panel.js", "static/js/trip-detail.js", "static/js/upcoming-poll.js", "static/js/shared-journey-poll.js"]
+outputs     = ["static/js/map.js", "static/js/stats-map.js", "static/js/journey-map.js", "static/js/trip-map.js", "static/js/docs.js", "static/js/nav.js", "static/js/push.js", "static/js/add-journey.js", "static/js/auto-submit.js", "static/js/settings-copy.js", "static/js/sw-register.js", "static/js/edit-panel.js", "static/js/trip-detail.js", "static/js/upcoming-poll.js", "static/js/shared-journey-poll.js"]
 
 [tasks."client:check"]
 description = "Type-check client TypeScript"

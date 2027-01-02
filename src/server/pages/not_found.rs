@@ -4,17 +4,17 @@ use axum::{
 };
 
 pub async fn page() -> Response {
-    (
-        StatusCode::NOT_FOUND,
-        axum::response::Html(super::render_error_page(
-            "404",
-            "Page Not Found",
-            "The page you\u{2019}re looking for doesn\u{2019}t exist or has been moved.",
-            "/",
-            "Go Home",
-        )),
-    )
-        .into_response()
+    (StatusCode::NOT_FOUND, html()).into_response()
+}
+
+pub(crate) fn html() -> axum::response::Html<String> {
+    axum::response::Html(super::render_error_page(
+        "404",
+        "Page Not Found",
+        "The page you\u{2019}re looking for doesn\u{2019}t exist or has been moved.",
+        "/",
+        "Go Home",
+    ))
 }
 
 #[cfg(test)]

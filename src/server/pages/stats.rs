@@ -334,11 +334,11 @@ pub fn compute_detailed_stats(
     stats
 }
 
-pub(crate) fn render_page(stats: DetailedStats) -> Response {
+pub(crate) fn render_page(stats: DetailedStats) -> axum::response::Html<String> {
     let html = view! {
         <StatsPage stats=stats />
     };
-    (StatusCode::OK, axum::response::Html(html.to_html())).into_response()
+    axum::response::Html(html.to_html())
 }
 
 /// Render the public share stats page (no navbar, with OG meta tags).

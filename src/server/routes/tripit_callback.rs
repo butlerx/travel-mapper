@@ -1,19 +1,20 @@
-use super::{ErrorResponse, multi_format_docs, negotiate_format};
+use super::negotiate_format;
+use super::openapi::Operation;
+use super::output::{BadRequest, Forbidden, Internal, Output, internal, response_enum};
 use crate::{
     auth::{decrypt_token, encrypt_token},
     db,
     integrations::tripit::TripItConsumer,
-    server::{AppState, error::AppError, extractors::AuthUser},
+    server::{AppState, extractors::AuthUser},
 };
-use aide::transform::TransformOperation;
 use axum::{
     extract::{Query, State},
     http::HeaderMap,
     response::{IntoResponse, Redirect, Response},
 };
-use indexmap::IndexMap;
 use schemars::JsonSchema;
 use serde::Deserialize;
+use travel_mapper_macros::api_route;
 
 /// Query parameters for the `TripIt` OAuth callback.
 #[derive(Deserialize, JsonSchema)]
@@ -22,13 +23,39 @@ pub struct TripItCallbackQuery {
     pub oauth_token: String,
 }
 
-/// `TripIt` OAuth callback — exchanges request token for access token.
+response_enum! {
+    pub(crate) enum CallbackError {
+        BadRequest(BadRequest),
+        Forbidden(Forbidden),
+        Internal(Internal),
+    }
+}
+
+pub(crate) struct SettingsRedirect(&'static str);
+
+impl IntoResponse for SettingsRedirect {
+    fn into_response(self) -> Response {
+        Redirect::to(self.0).into_response()
+    }
+}
+
+impl Output for SettingsRedirect {
+    fn document(op: &mut Operation) {
+        op.redirect(303, "Redirect to settings after authorization.");
+    }
+}
+
+/// Complete `TripIt` authorization.
+///
+/// The callback exchanges the OAuth request token for an access token and redirects
+/// the browser to settings.
+#[api_route("/auth/tripit/callback", get, tag = "tripit")]
 pub async fn handler(
     State(state): State<AppState>,
     auth: AuthUser,
     headers: HeaderMap,
     Query(query): Query<TripItCallbackQuery>,
-) -> Response {
+) -> Result<SettingsRedirect, CallbackError> {
     let stored = match (db::oauth_tokens::Get {
         token: &query.oauth_token,
     })
@@ -38,19 +65,17 @@ pub async fn handler(
         Ok(Some(row)) => row,
         Ok(None) => {
             let format = negotiate_format(&headers);
-            return AppError::MissingField("unknown or expired oauth_token")
-                .into_format_response(format);
+            return Err(BadRequest::new("unknown or expired oauth_token", format).into());
         }
         Err(err) => {
             let format = negotiate_format(&headers);
-            return AppError::from(err).into_format_response(format);
+            return Err(internal(err, format).into());
         }
     };
 
     if stored.user_id != auth.user_id {
         let format = negotiate_format(&headers);
-        return AppError::Forbidden("request token belongs to another user")
-            .into_format_response(format);
+        return Err(Forbidden::new("request token belongs to another user", format).into());
     }
 
     let token_secret = match decrypt_token(
@@ -61,7 +86,7 @@ pub async fn handler(
         Ok(secret) => secret,
         Err(err) => {
             let format = negotiate_format(&headers);
-            return AppError::from(err).into_format_response(format);
+            return Err(internal(err, format).into());
         }
     };
 
@@ -86,7 +111,9 @@ pub async fn handler(
         Ok(pair) => pair,
         Err(err) => {
             tracing::error!(error = %err, "TripIt access_token exchange failed");
-            return Redirect::to("/settings?error=TripIt+authorization+failed").into_response();
+            return Ok(SettingsRedirect(
+                "/settings?error=TripIt+authorization+failed",
+            ));
         }
     };
 
@@ -100,7 +127,9 @@ pub async fn handler(
             }
             (Err(err), _) | (_, Err(err)) => {
                 tracing::error!(error = %err, "encrypt access token");
-                return Redirect::to("/settings?error=Failed+to+store+credentials").into_response();
+                return Ok(SettingsRedirect(
+                    "/settings?error=Failed+to+store+credentials",
+                ));
             }
         };
 
@@ -115,50 +144,10 @@ pub async fn handler(
     .await
     {
         tracing::error!(error = %err, "upsert tripit credentials");
-        return Redirect::to("/settings?error=Failed+to+store+credentials").into_response();
+        return Ok(SettingsRedirect(
+            "/settings?error=Failed+to+store+credentials",
+        ));
     }
 
-    Redirect::to("/settings?tripit=connected").into_response()
-}
-
-/// `OpenAPI` metadata for the `TripIt` OAuth callback endpoint.
-pub fn handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("TripIt OAuth callback — exchanges request token for access token.")
-            .response_with::<302, (), _>(|mut res| {
-                let response = res.inner();
-                response.description =
-                    "Redirect to settings page after storing credentials.".to_string();
-                response.headers.insert(
-                    "Location".to_string(),
-                    aide::openapi::ReferenceOr::Item(aide::openapi::Header {
-                        description: Some(
-                            "Settings page URL, possibly with a status query parameter."
-                                .to_string(),
-                        ),
-                        style: aide::openapi::HeaderStyle::Simple,
-                        required: false,
-                        deprecated: None,
-                        format: aide::openapi::ParameterSchemaOrContent::Schema(
-                            aide::openapi::SchemaObject {
-                                json_schema: schemars::Schema::from(serde_json::Map::from_iter(
-                                    [(
-                                        "type".to_owned(),
-                                        serde_json::Value::String("string".to_owned()),
-                                    )],
-                                )),
-                                external_docs: None,
-                                example: None,
-                            },
-                        ),
-                        example: None,
-                        examples: IndexMap::default(),
-                        extensions: IndexMap::default(),
-                    }),
-                );
-                res
-            }),
-        400 | 401 | 403 | 500 => ErrorResponse,
-    )
-    .tag("tripit")
+    Ok(SettingsRedirect("/settings?tripit=connected"))
 }

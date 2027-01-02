@@ -1,13 +1,10 @@
-use super::{MultiFormatResponse, multi_format_docs, negotiate_format};
+use super::output::Formatted;
+use super::{MultiFormatResponse, negotiate_format};
 use crate::server::AppState;
-use aide::{axum::IntoApiResponse, transform::TransformOperation};
-use axum::{
-    extract::State,
-    http::{HeaderMap, StatusCode},
-    response::IntoResponse,
-};
+use axum::{extract::State, http::HeaderMap};
 use schemars::JsonSchema;
 use serde::Serialize;
+use travel_mapper_macros::api_route;
 
 /// JSON response for the health check endpoint.
 #[derive(Debug, Default, Serialize, JsonSchema)]
@@ -28,7 +25,14 @@ impl MultiFormatResponse for HealthResponse {
     }
 }
 
-pub async fn handler(State(state): State<AppState>, headers: HeaderMap) -> impl IntoApiResponse {
+/// Check server health.
+///
+/// `last_sync` is the latest sync timestamp, or `null` if no sync has completed.
+#[api_route("/health", get)]
+pub async fn handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Formatted<HealthResponse> {
     let last_sync =
         sqlx::query_scalar::<_, Option<String>>("SELECT MAX(last_sync_at) FROM sync_state")
             .fetch_one(&state.db)
@@ -42,16 +46,7 @@ pub async fn handler(State(state): State<AppState>, headers: HeaderMap) -> impl 
     };
 
     let format = negotiate_format(&headers);
-    HealthResponse::single_format_response(&response, format, StatusCode::OK).into_response()
-}
-
-/// `OpenAPI` metadata for the health check endpoint.
-pub fn handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("Check server health and last sync timestamp."),
-        200 => HealthResponse,
-    )
-    .tag("health")
+    Formatted(response, format)
 }
 
 #[cfg(test)]

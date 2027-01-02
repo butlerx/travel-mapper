@@ -1,12 +1,12 @@
-use super::{ErrorResponse, MultiFormatResponse, multi_format_docs, negotiate_format};
-use aide::transform::TransformOperation;
+use super::output::{Formatted, NotFound};
+use super::{MultiFormatResponse, negotiate_format};
 use axum::{
     extract::{Path, Query},
-    http::{HeaderMap, StatusCode},
-    response::Response,
+    http::HeaderMap,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use travel_mapper_macros::api_route;
 
 /// Station lookup response from the embedded UK CRS database.
 #[derive(Debug, Clone, Default, Serialize, JsonSchema)]
@@ -32,15 +32,18 @@ pub struct StationLookupQuery {
 }
 
 /// Look up a station by CRS code.
-pub async fn get_by_code_handler(Path(crs): Path<String>, headers: HeaderMap) -> Response {
+///
+/// Supply a three-letter UK CRS code to get the station name. Unknown codes return
+/// `404`.
+#[api_route("/stations/{crs}", get)]
+pub async fn get_by_code_handler(
+    Path(crs): Path<String>,
+    headers: HeaderMap,
+) -> Result<Formatted<StationResponse>, NotFound> {
     let format = negotiate_format(&headers);
 
     let Some(name) = crate::geocode::stations::lookup_crs(&crs) else {
-        return ErrorResponse::into_format_response(
-            format!("unknown CRS code: {crs}"),
-            format,
-            StatusCode::NOT_FOUND,
-        );
+        return Err(NotFound::new(format!("unknown CRS code: {crs}"), format));
     };
 
     let resp = StationResponse {
@@ -48,36 +51,26 @@ pub async fn get_by_code_handler(Path(crs): Path<String>, headers: HeaderMap) ->
         name: name.to_owned(),
     };
 
-    StationResponse::single_format_response(&resp, format, StatusCode::OK)
+    Ok(Formatted(resp, format))
 }
 
-pub fn get_by_code_handler_docs(op: TransformOperation) -> TransformOperation {
-    let op = op
-        .summary("Look up station by CRS code")
-        .description(
-            "Return the station name for a three-letter UK CRS code. \
-             Returns 404 if the code is not in the database.",
-        )
-        .tag("stations");
-    multi_format_docs!(op,
-        200 => StationResponse,
-        404 => ErrorResponse,
-    )
-}
-
-/// Search for a station CRS code by name (exact then fuzzy match).
+/// Look up a station CRS code by name.
+///
+/// The lookup tries a case-insensitive exact match first, then Jaro-Winkler fuzzy
+/// matching with a threshold of 0.85. It returns the station code and name, or `404`
+/// if no station matches.
+#[api_route("/stations/lookup", get)]
 pub async fn lookup_handler(
     Query(params): Query<StationLookupQuery>,
     headers: HeaderMap,
-) -> Response {
+) -> Result<Formatted<StationResponse>, NotFound> {
     let format = negotiate_format(&headers);
 
     let Some(code) = crate::geocode::stations::crs_from_name(&params.name) else {
-        return ErrorResponse::into_format_response(
+        return Err(NotFound::new(
             format!("no station found matching: {}", params.name),
             format,
-            StatusCode::NOT_FOUND,
-        );
+        ));
     };
 
     let name = crate::geocode::stations::lookup_crs(code).unwrap_or_default();
@@ -87,20 +80,5 @@ pub async fn lookup_handler(
         name: name.to_owned(),
     };
 
-    StationResponse::single_format_response(&resp, format, StatusCode::OK)
-}
-
-pub fn lookup_handler_docs(op: TransformOperation) -> TransformOperation {
-    let op = op
-        .summary("Look up station CRS code by name")
-        .description(
-            "Search for a station by name. Tries exact match first (case-insensitive), \
-             then falls back to Jaro-Winkler fuzzy matching (threshold 0.85). \
-             Returns the matching station code and name, or 404 if no match.",
-        )
-        .tag("stations");
-    multi_format_docs!(op,
-        200 => StationResponse,
-        404 => ErrorResponse,
-    )
+    Ok(Formatted(resp, format))
 }

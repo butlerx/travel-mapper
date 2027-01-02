@@ -44,21 +44,7 @@ pub fn init() -> Result<SdkTracerProvider, opentelemetry_otlp::ExporterBuildErro
     Ok(provider)
 }
 
-/// Build the log filter from `RUST_LOG` (falling back to a sensible default),
-/// then quiet the `aide` target.
-///
-/// `aide` emits an INFO-level span-close for every route and transform during
-/// router construction, which floods startup with hundreds of useless
-/// `aide::axum: close, time.busy…` lines. We pin `aide=warn` so that noise is
-/// gone at the default `info` level — unless the operator explicitly set an
-/// `aide` directive in `RUST_LOG`, in which case we leave their choice alone.
 fn env_filter() -> tracing_subscriber::EnvFilter {
-    let rust_log = std::env::var("RUST_LOG").unwrap_or_default();
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,tower_http=debug"));
-    if rust_log.contains("aide") {
-        filter
-    } else {
-        filter.add_directive("aide=warn".parse().expect("aide=warn is a valid directive"))
-    }
+    tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,tower_http=debug"))
 }

@@ -1,7 +1,8 @@
-use super::{
-    ErrorResponse, MultiFormatResponse, ResponseFormat, add_multi_format_docs, multi_format_docs,
-    negotiate_format,
+use super::output::{
+    BadRequest, CreatedJson, Formatted, Internal, List, LookupError, NotFound, UpdateError, Web,
+    WithPage, internal, response_enum,
 };
+use super::{MultiFormatResponse, ResponseFormat, negotiate_format};
 use crate::{
     db,
     distance::haversine_miles,
@@ -9,16 +10,16 @@ use crate::{
         AppState,
         components::{CarrierIcon, NavBar, Shell},
         error::AppError,
-        extractors::{AuthUser, FormOrJson},
+        extractors::{AuthUser, FormOrJson, FormOrJsonRejection},
         session::is_form_request,
     },
 };
-use aide::transform::TransformOperation;
+use axum::response::NoContent;
 use axum::{
     Json,
     extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Redirect, Response},
+    http::HeaderMap,
+    response::Redirect,
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{Duration, NaiveDate};
@@ -27,6 +28,7 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use rand::Rng;
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
+use travel_mapper_macros::api_route;
 
 /// API response type for a single travel journey.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
@@ -539,12 +541,34 @@ pub struct JourneyQuery {
     sort: Option<JourneySort>,
 }
 
+response_enum! {
+    pub(crate) enum CreateJourneyError {
+        Input(FormOrJsonRejection),
+        BadRequest(BadRequest),
+        Internal(Internal),
+    }
+}
+
+response_enum! {
+    pub(crate) enum UpdateJourneyError {
+        Input(FormOrJsonRejection),
+        BadRequest(BadRequest),
+        NotFound(NotFound),
+        Internal(Internal),
+    }
+}
+
+/// List journeys.
+///
+/// Filter the authenticated user's journeys by `type`, origin, destination or date
+/// range. The default order is newest first.
+#[api_route("/journeys", get)]
 pub async fn handler(
     State(state): State<AppState>,
     auth: AuthUser,
     Query(query): Query<JourneyQuery>,
     headers: HeaderMap,
-) -> Response {
+) -> Result<WithPage<List<JourneyResponse>>, Internal> {
     let format = negotiate_format(&headers);
     let hops = match (db::hops::Search {
         user_id: auth.user_id,
@@ -564,7 +588,7 @@ pub async fn handler(
     {
         Ok(hops) => hops,
         Err(err) => {
-            return AppError::from(err).into_format_response(format);
+            return Err(internal(err, format));
         }
     };
 
@@ -620,17 +644,21 @@ pub async fn handler(
     }
 
     if format != ResponseFormat::Html {
-        return JourneyResponse::into_format_response(&responses, format, StatusCode::OK);
+        return Ok(WithPage::Data(List(responses, format)));
     }
 
-    build_journey_list_html(&responses, sort, query.travel_type.as_ref())
+    Ok(WithPage::Page(build_journey_list_html(
+        &responses,
+        sort,
+        query.travel_type.as_ref(),
+    )))
 }
 
 fn build_journey_list_html(
     responses: &[JourneyResponse],
     sort: JourneySort,
     type_filter: Option<&JourneyTravelType>,
-) -> Response {
+) -> axum::response::Html<String> {
     let total = responses.len();
 
     let sort_options: Vec<AnyView> = JourneySort::all()
@@ -712,29 +740,20 @@ fn build_journey_list_html(
         </Shell>
     };
 
-    axum::response::Html(html.to_html()).into_response()
+    axum::response::Html(html.to_html())
 }
 
-/// `OpenAPI` metadata for the list journeys endpoint.
-pub fn handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("List travel journeys for the authenticated user.")
-            .response_with::<200, Json<Vec<JourneyResponse>>, _>(|mut res| {
-                add_multi_format_docs::<JourneyResponse>(res.inner());
-                res
-            }),
-        401 | 500 => ErrorResponse,
-    )
-    .tag("journeys")
-}
-
+/// Get a journey by ID.
+///
+/// The journey must belong to the authenticated user.
+#[api_route("/journeys/{id}", get)]
 pub async fn get_journey_handler(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(id): Path<i64>,
     Query(feedback): Query<crate::server::pages::journey_detail::JourneyDetailFeedback>,
     headers: HeaderMap,
-) -> Response {
+) -> Result<WithPage<Formatted<JourneyResponse>>, LookupError> {
     let format = negotiate_format(&headers);
 
     let detail = match (db::hops::GetById {
@@ -746,20 +765,15 @@ pub async fn get_journey_handler(
     {
         Ok(Some(detail)) => detail,
         Ok(None) => {
-            return if format == super::ResponseFormat::Html {
-                crate::server::pages::not_found::page().await
+            return Err(if format == super::ResponseFormat::Html {
+                NotFound::Page(crate::server::pages::not_found::html())
             } else {
-                (
-                    StatusCode::NOT_FOUND,
-                    Json(ErrorResponse {
-                        error: "journey not found".to_owned(),
-                    }),
-                )
-                    .into_response()
-            };
+                NotFound::new("journey not found", super::ResponseFormat::Json)
+            }
+            .into());
         }
         Err(err) => {
-            return AppError::from(err).into_format_response(format);
+            return Err(internal(err, format).into());
         }
     };
 
@@ -795,14 +809,16 @@ pub async fn get_journey_handler(
         .collect();
 
     if format == super::ResponseFormat::Html {
-        crate::server::pages::journey_detail::render_page(
-            detail,
-            feedback,
-            enrichment,
-            attachments,
-            opensky_verification,
-            share_tokens,
-        )
+        Ok(WithPage::Page(
+            crate::server::pages::journey_detail::render_page(
+                detail,
+                feedback,
+                enrichment,
+                attachments,
+                opensky_verification,
+                share_tokens,
+            ),
+        ))
     } else {
         let mut response: JourneyResponse = detail.into();
         if let Some(ref e) = enrichment {
@@ -811,21 +827,8 @@ pub async fn get_journey_handler(
         if let Some(ref e) = opensky_verification {
             response.apply_opensky_verification(e);
         }
-        JourneyResponse::single_format_response(&response, format, StatusCode::OK)
+        Ok(WithPage::Data(Formatted(response, format)))
     }
-}
-
-/// `OpenAPI` metadata for the get journey by ID endpoint.
-pub fn get_journey_handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("Get a single journey by ID.")
-            .response_with::<200, Json<JourneyResponse>, _>(|mut res| {
-                add_multi_format_docs::<JourneyResponse>(res.inner());
-                res
-            }),
-        401 | 404 | 500 => ErrorResponse,
-    )
-    .tag("journeys")
 }
 
 /// JSON response after creating a journey share token.
@@ -861,12 +864,17 @@ fn share_expiry_from_start_date(start_date: &str) -> Result<String, AppError> {
         .to_string())
 }
 
+/// Share a single journey.
+///
+/// The response includes the public `url` and its `expires_at` timestamp. The link
+/// expires at midnight after the departure date.
+#[api_route("/journeys/{id}/share", post)]
 pub async fn create_share_handler(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(id): Path<i64>,
     headers: HeaderMap,
-) -> Response {
+) -> Result<Web<Formatted<JourneyShareCreateResponse, 201>>, UpdateError> {
     let format = negotiate_format(&headers);
 
     let Some(detail) = (match (db::hops::GetById {
@@ -877,18 +885,14 @@ pub async fn create_share_handler(
     .await
     {
         Ok(detail) => detail,
-        Err(err) => return AppError::from(err).into_format_response(format),
+        Err(err) => return Err(internal(err, format).into()),
     }) else {
-        return ErrorResponse::into_format_response(
-            "journey not found",
-            format,
-            StatusCode::NOT_FOUND,
-        );
+        return Err(NotFound::new("journey not found", format).into());
     };
 
     let expires_at = match share_expiry_from_start_date(&detail.start_date) {
         Ok(v) => v,
-        Err(err) => return err.into_format_response(format),
+        Err(err) => return Err(BadRequest::new(err.public_message(), format).into()),
     };
 
     let mut token_bytes = [0_u8; 32];
@@ -907,41 +911,30 @@ pub async fn create_share_handler(
     {
         Ok(_) => {
             if format == super::ResponseFormat::Html {
-                Redirect::to(&format!("/journeys/{id}")).into_response()
+                Ok(Web::redirect(&format!("/journeys/{id}")))
             } else {
                 let response = JourneyShareCreateResponse {
                     token_hash: token_hash.clone(),
                     url: format!("/share/journey/{token_hash}"),
                     expires_at,
                 };
-                JourneyShareCreateResponse::single_format_response(
-                    &response,
-                    format,
-                    StatusCode::CREATED,
-                )
+                Ok(Web::Data(Formatted(response, format)))
             }
         }
-        Err(err) => AppError::from(err).into_format_response(format),
+        Err(err) => Err(internal(err, format).into()),
     }
 }
 
-/// `OpenAPI` metadata for creating a journey share token.
-pub fn create_share_handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("Create a public share token for a single journey."),
-        201 => JourneyShareCreateResponse,
-        401 | 404 | 500 => ErrorResponse,
-    )
-    .tag("journeys")
-}
-
-/// Revoke a previously created public journey share token.
+/// Revoke a journey share link.
+///
+/// Use the journey `id` and `share_id` to disable the selected link.
+#[api_route("/journeys/{id}/share/{share_id}", delete, post)]
 pub async fn revoke_share_handler(
     State(state): State<AppState>,
     auth: AuthUser,
     Path((id, share_id)): Path<(i64, i64)>,
     headers: HeaderMap,
-) -> Response {
+) -> Result<Web<NoContent>, LookupError> {
     let format = negotiate_format(&headers);
     let is_form = is_form_request(&headers);
 
@@ -953,13 +946,9 @@ pub async fn revoke_share_handler(
     .await
     {
         Ok(detail) => detail,
-        Err(err) => return AppError::from(err).into_format_response(format),
+        Err(err) => return Err(internal(err, format).into()),
     }) else {
-        return ErrorResponse::into_format_response(
-            "journey not found",
-            format,
-            StatusCode::NOT_FOUND,
-        );
+        return Err(NotFound::new("journey not found", format).into());
     };
 
     let token_rows = match (db::journey_share_tokens::GetByHopId { hop_id: id })
@@ -967,17 +956,13 @@ pub async fn revoke_share_handler(
         .await
     {
         Ok(rows) => rows,
-        Err(err) => return AppError::from(err).into_format_response(format),
+        Err(err) => return Err(internal(err, format).into()),
     };
     if !token_rows
         .iter()
         .any(|row| row.id == share_id && row.user_id == auth.user_id)
     {
-        return ErrorResponse::into_format_response(
-            "share token not found",
-            format,
-            StatusCode::NOT_FOUND,
-        );
+        return Err(NotFound::new("share token not found", format).into());
     }
 
     match (db::journey_share_tokens::Delete {
@@ -989,27 +974,14 @@ pub async fn revoke_share_handler(
     {
         Ok(true) => {
             if is_form || format == super::ResponseFormat::Html {
-                Redirect::to(&format!("/journeys/{id}")).into_response()
+                Ok(Web::redirect(&format!("/journeys/{id}")))
             } else {
-                StatusCode::NO_CONTENT.into_response()
+                Ok(Web::Data(NoContent))
             }
         }
-        Ok(false) => ErrorResponse::into_format_response(
-            "share token not found",
-            format,
-            StatusCode::NOT_FOUND,
-        ),
-        Err(err) => AppError::from(err).into_format_response(format),
+        Ok(false) => Err(NotFound::new("share token not found", format).into()),
+        Err(err) => Err(internal(err, format).into()),
     }
-}
-
-/// `OpenAPI` metadata for revoking a journey share token.
-pub fn revoke_share_handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("Revoke a public share token for a single journey."),
-        401 | 404 | 500 => ErrorResponse,
-    )
-    .tag("journeys")
 }
 
 const QUERY_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
@@ -1048,12 +1020,11 @@ fn auto_miles_if_air(
     }
 }
 
-fn update_form_error_redirect(id: i64, message: &str) -> Response {
+fn update_form_error_redirect(id: i64, message: &str) -> Redirect {
     Redirect::to(&format!(
         "/journeys/{id}?error={}",
         encode_query_value(message)
     ))
-    .into_response()
 }
 
 /// Request body for manually creating a journey of any travel type.
@@ -1174,45 +1145,40 @@ pub struct CreateJourneyResponse {
     pub created: u64,
 }
 
-/// Create a journey manually for any travel type.
+/// Create a journey manually.
 ///
-/// Accepts JSON or form-encoded body. Form submissions redirect to the add
-/// journey page with a success or error query parameter.
+/// Send JSON or a URL-encoded form for any travel type. Form submissions redirect to
+/// the add journey page with a success or error query parameter.
+#[api_route("/journeys", post)]
 pub async fn create_handler(
     State(state): State<AppState>,
     auth: AuthUser,
     headers: HeaderMap,
-    body: axum::body::Bytes,
-) -> Response {
+    body: Result<FormOrJson<CreateJourneyRequest>, FormOrJsonRejection>,
+) -> Result<Web<CreatedJson<CreateJourneyResponse>>, CreateJourneyError> {
     let is_form = is_form_request(&headers);
 
-    let req = match FormOrJson::<CreateJourneyRequest>::parse(&headers, &body) {
-        Ok(r) => r,
-        Err(err) => {
-            return if is_form {
-                Redirect::to(&format!(
-                    "/journeys/new?error={}",
-                    encode_query_value(&format!("Invalid form data: {err}"))
-                ))
-                .into_response()
-            } else {
-                let format = negotiate_format(&headers);
-                err.into_format_response(format)
-            };
+    let req = match body {
+        Ok(FormOrJson(value)) => value,
+        Err(FormOrJsonRejection::Invalid(err, _)) if is_form => {
+            return Ok(Web::redirect(&format!(
+                "/journeys/new?error={}",
+                encode_query_value(&format!("Invalid form data: {err}"))
+            )));
         }
+        Err(err) => return Err(err.into()),
     };
 
     if req.origin.is_empty() || req.destination.is_empty() || req.date.is_empty() {
         let err = AppError::MissingField("origin, destination, and date are required");
         return if is_form {
-            Redirect::to(&format!(
+            Ok(Web::redirect(&format!(
                 "/journeys/new?error={}",
                 encode_query_value(&err.to_string())
-            ))
-            .into_response()
+            )))
         } else {
             let format = negotiate_format(&headers);
-            err.into_format_response(format)
+            Err(BadRequest::new(err.public_message(), format).into())
         };
     }
 
@@ -1250,38 +1216,24 @@ pub async fn create_handler(
     match result {
         Ok(created) => {
             if is_form {
-                Redirect::to("/journeys/new?success=1").into_response()
+                Ok(Web::redirect("/journeys/new?success=1"))
             } else {
-                (StatusCode::CREATED, Json(CreateJourneyResponse { created })).into_response()
+                Ok(Web::Data(CreatedJson(CreateJourneyResponse { created })))
             }
         }
         Err(err) => {
             let err = AppError::from(err);
             if is_form {
-                Redirect::to(&format!(
+                Ok(Web::redirect(&format!(
                     "/journeys/new?error={}",
                     encode_query_value(&err.to_string())
-                ))
-                .into_response()
+                )))
             } else {
                 let format = negotiate_format(&headers);
-                err.into_format_response(format)
+                Err(internal(err, format).into())
             }
         }
     }
-}
-
-/// `OpenAPI` metadata for the create journey endpoint.
-pub fn create_handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description(
-            "Create a journey manually for any travel type. Accepts JSON or form-encoded body.",
-        )
-        .input::<FormOrJson<CreateJourneyRequest>>()
-        .response::<201, Json<CreateJourneyResponse>>(),
-        400 | 401 | 500 => ErrorResponse,
-    )
-    .tag("journeys")
 }
 
 /// Request body for updating an existing journey.
@@ -1464,34 +1416,40 @@ pub struct UpdateJourneyResponse {
     pub updated: bool,
 }
 
+/// Update a journey by ID.
+///
+/// Send JSON or a URL-encoded form. Both `PUT` and `POST` update the same journey.
+#[api_route("/journeys/{id}", put, post)]
 pub async fn update_handler(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(id): Path<i64>,
     headers: HeaderMap,
-    body: axum::body::Bytes,
-) -> Response {
+    body: Result<FormOrJson<UpdateJourneyRequest>, FormOrJsonRejection>,
+) -> Result<Web<Json<UpdateJourneyResponse>>, UpdateJourneyError> {
     let is_form = is_form_request(&headers);
 
-    let req = match FormOrJson::<UpdateJourneyRequest>::parse(&headers, &body) {
-        Ok(r) => r,
-        Err(err) => {
-            return if is_form {
-                update_form_error_redirect(id, &format!("Invalid form data: {err}"))
-            } else {
-                let format = negotiate_format(&headers);
-                err.into_format_response(format)
-            };
+    let req = match body {
+        Ok(FormOrJson(value)) => value,
+        Err(FormOrJsonRejection::Invalid(err, _)) if is_form => {
+            return Ok(Web::Redirect(update_form_error_redirect(
+                id,
+                &format!("Invalid form data: {err}"),
+            )));
         }
+        Err(err) => return Err(err.into()),
     };
 
     if req.origin_name.is_empty() || req.dest_name.is_empty() || req.start_date.is_empty() {
         let err = AppError::MissingField("origin_name, dest_name, and start_date are required");
         return if is_form {
-            update_form_error_redirect(id, &err.to_string())
+            Ok(Web::Redirect(update_form_error_redirect(
+                id,
+                &err.to_string(),
+            )))
         } else {
             let format = negotiate_format(&headers);
-            err.into_format_response(format)
+            Err(BadRequest::new(err.public_message(), format).into())
         };
     }
 
@@ -1537,49 +1495,34 @@ pub async fn update_handler(
     match result {
         Ok(true) => {
             if is_form {
-                Redirect::to(&format!("/journeys/{id}?success=1")).into_response()
+                Ok(Web::redirect(&format!("/journeys/{id}?success=1")))
             } else {
-                (
-                    StatusCode::OK,
-                    Json(UpdateJourneyResponse { updated: true }),
-                )
-                    .into_response()
+                Ok(Web::Data(Json(UpdateJourneyResponse { updated: true })))
             }
         }
         Ok(false) => {
             if is_form {
-                update_form_error_redirect(id, "Journey not found")
+                Ok(Web::Redirect(update_form_error_redirect(
+                    id,
+                    "Journey not found",
+                )))
             } else {
-                (
-                    StatusCode::NOT_FOUND,
-                    Json(ErrorResponse {
-                        error: "journey not found".to_owned(),
-                    }),
-                )
-                    .into_response()
+                Err(NotFound::new("journey not found", ResponseFormat::Json).into())
             }
         }
         Err(err) => {
             let err = AppError::from(err);
             if is_form {
-                update_form_error_redirect(id, &err.to_string())
+                Ok(Web::Redirect(update_form_error_redirect(
+                    id,
+                    &err.to_string(),
+                )))
             } else {
                 let format = negotiate_format(&headers);
-                err.into_format_response(format)
+                Err(internal(err, format).into())
             }
         }
     }
-}
-
-/// `OpenAPI` metadata for the update journey endpoint.
-pub fn update_handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("Update an existing journey by ID. Accepts JSON or form-encoded body.")
-            .input::<FormOrJson<UpdateJourneyRequest>>()
-            .response::<200, Json<UpdateJourneyResponse>>(),
-        400 | 401 | 404 | 500 => ErrorResponse,
-    )
-    .tag("journeys")
 }
 
 #[cfg(test)]

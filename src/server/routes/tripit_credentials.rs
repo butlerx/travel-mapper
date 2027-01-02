@@ -1,20 +1,14 @@
-use super::{
-    ErrorResponse, MultiFormatResponse, StatusResponse, multi_format_docs, negotiate_format,
-};
+use super::output::{Formatted, Internal, internal};
+use super::{StatusResponse, negotiate_format};
 use crate::{
     auth::encrypt_token,
     db,
-    server::{AppState, error::AppError, extractors::AuthUser},
+    server::{AppState, extractors::AuthUser},
 };
-use aide::transform::TransformOperation;
-use axum::{
-    Json,
-    extract::State,
-    http::{HeaderMap, StatusCode},
-    response::Response,
-};
+use axum::{Json, extract::State, http::HeaderMap};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use travel_mapper_macros::api_route;
 
 /// `TripIt` OAuth credentials to store.
 #[derive(Deserialize, JsonSchema)]
@@ -25,13 +19,16 @@ pub struct TripItCredentialsRequest {
     pub access_token_secret: String,
 }
 
-/// Store `TripIt` OAuth access tokens (encrypted at rest).
+/// Save `TripIt` credentials.
+///
+/// The server encrypts the OAuth access tokens before storing them.
+#[api_route("/auth/tripit", put, tag = "tripit")]
 pub async fn handler(
     State(state): State<AppState>,
     auth: AuthUser,
     headers: HeaderMap,
     Json(body): Json<TripItCredentialsRequest>,
-) -> Response {
+) -> Result<Formatted<StatusResponse>, Internal> {
     let token_encrypted = encrypt_token(&body.access_token, &state.encryption_key);
     let secret_encrypted = encrypt_token(&body.access_token_secret, &state.encryption_key);
 
@@ -42,7 +39,7 @@ pub async fn handler(
             }
             (Err(err), _) | (_, Err(err)) => {
                 let format = negotiate_format(&headers);
-                return AppError::from(err).into_format_response(format);
+                return Err(internal(err, format));
             }
         };
 
@@ -61,21 +58,11 @@ pub async fn handler(
             let response = StatusResponse {
                 status: "ok".to_string(),
             };
-            StatusResponse::single_format_response(&response, format, StatusCode::OK)
+            Ok(Formatted(response, format))
         }
         Err(err) => {
             let format = negotiate_format(&headers);
-            AppError::from(err).into_format_response(format)
+            Err(internal(err, format))
         }
     }
-}
-
-/// `OpenAPI` metadata for the store `TripIt` credentials endpoint.
-pub fn handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("Store TripIt OAuth access tokens (encrypted at rest)."),
-        200 => StatusResponse,
-        401 | 500 => ErrorResponse,
-    )
-    .tag("tripit")
 }

@@ -1,19 +1,16 @@
-use super::{ErrorResponse, MultiFormatResponse, multi_format_docs, negotiate_format};
+use super::output::{Formatted, Internal, Unauthorized, Web, internal, response_enum};
+use super::{MultiFormatResponse, negotiate_format};
 use crate::server::{
     AppState,
     error::AppError,
-    extractors::FormOrJson,
+    extractors::{FormOrJson, FormOrJsonRejection},
     session::{create_user_session, is_form_request, session_cookie, verify_credentials},
 };
-use aide::transform::TransformOperation;
-use axum::{
-    extract::State,
-    http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Redirect, Response},
-};
+use axum::{extract::State, http::HeaderMap};
 use axum_extra::extract::CookieJar;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use travel_mapper_macros::api_route;
 
 /// Credentials for logging in.
 #[derive(Default, Deserialize, JsonSchema)]
@@ -42,44 +39,48 @@ impl MultiFormatResponse for AuthResponse {
     }
 }
 
-/// Log in with username and password.
+response_enum! {
+    pub(crate) enum LoginError {
+        Input(FormOrJsonRejection),
+        Unauthorized(Unauthorized),
+        Internal(Internal),
+    }
+}
+
+/// Log in with a username and password.
 ///
-/// Accepts JSON or form-encoded body. On success, sets a session cookie.
+/// Send JSON or a URL-encoded form. A successful login sets a session cookie.
+#[api_route("/auth/login", post)]
 pub async fn handler(
     State(state): State<AppState>,
     jar: CookieJar,
     headers: HeaderMap,
-    body: axum::body::Bytes,
-) -> (CookieJar, Response) {
+    body: Result<FormOrJson<LoginRequest>, FormOrJsonRejection>,
+) -> (CookieJar, Result<Web<Formatted<AuthResponse>>, LoginError>) {
     let is_form = is_form_request(&headers);
 
-    let body = match FormOrJson::<LoginRequest>::parse(&headers, &body) {
-        Ok(b) => b,
-        Err(err) => {
-            return if is_form {
-                (
-                    jar,
-                    Redirect::to("/login?error=Invalid+form+data").into_response(),
-                )
-            } else {
-                let format = negotiate_format(&headers);
-                (jar, err.into_format_response(format))
-            };
+    let body = match body {
+        Ok(FormOrJson(value)) => value,
+        Err(FormOrJsonRejection::Invalid(..)) if is_form => {
+            return (jar, Ok(Web::redirect("/login?error=Invalid+form+data")));
         }
+        Err(err) => return (jar, Err(err.into())),
     };
 
     let user = match verify_credentials(&state.db, &body.username, &body.password).await {
         Ok(user) => user,
+        Err(AppError::InvalidCredentials) if is_form => {
+            return (jar, Ok(Web::redirect("/login?error=Invalid+credentials")));
+        }
         Err(err) => {
-            return (
-                jar,
-                if is_form && matches!(err, AppError::InvalidCredentials) {
-                    Redirect::to("/login?error=Invalid+credentials").into_response()
-                } else {
-                    let format = negotiate_format(&headers);
-                    err.into_format_response(format)
-                },
-            );
+            let format = negotiate_format(&headers);
+            let error = match err {
+                AppError::InvalidCredentials => {
+                    Unauthorized::new(err.public_message(), format).into()
+                }
+                _ => internal(err, format).into(),
+            };
+            return (jar, Err(error));
         }
     };
 
@@ -87,7 +88,7 @@ pub async fn handler(
         Ok((t, _)) => t,
         Err(err) => {
             let format = negotiate_format(&headers);
-            return (jar, err.into_format_response(format));
+            return (jar, Err(internal(err, format).into()));
         }
     };
 
@@ -95,27 +96,16 @@ pub async fn handler(
     (
         updated_jar,
         if is_form {
-            Redirect::to("/dashboard").into_response()
+            Ok(Web::redirect("/dashboard"))
         } else {
             let format = negotiate_format(&headers);
             let response = AuthResponse {
                 id: user.id,
                 username: user.username,
             };
-            AuthResponse::single_format_response(&response, format, StatusCode::OK)
+            Ok(Web::Data(Formatted(response, format)))
         },
     )
-}
-
-/// `OpenAPI` metadata for the login endpoint.
-pub fn handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("Log in with username and password. Accepts JSON or form-encoded body.")
-            .input::<FormOrJson<LoginRequest>>(),
-        200 => AuthResponse,
-        400 | 401 | 500 => ErrorResponse,
-    )
-    .tag("auth")
 }
 
 #[cfg(test)]

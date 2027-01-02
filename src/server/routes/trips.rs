@@ -1,26 +1,26 @@
-use super::{
-    ErrorResponse, MultiFormatResponse, StatusResponse, multi_format_docs, negotiate_format,
+use super::output::{
+    BadRequest, Formatted, Internal, List, LookupError, NotFound, UpdateError, Web, WithPage,
+    WriteError, internal,
 };
+use super::{MultiFormatResponse, StatusResponse, negotiate_format};
 use crate::{
     db,
     server::{
         AppState,
-        error::AppError,
         extractors::{AuthUser, FormOrJson},
         pages::FormFeedback,
         session::is_form_request,
     },
 };
-use aide::transform::TransformOperation;
 use axum::{
-    Json,
     extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode, header},
-    response::{IntoResponse, Redirect, Response},
+    http::{HeaderMap, header},
+    response::Redirect,
 };
 use leptos::prelude::*;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use travel_mapper_macros::api_route;
 
 /// Sort order for the trips list page.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -187,12 +187,17 @@ impl MultiFormatResponse for TripResponse {
     }
 }
 
+/// List trips.
+///
+/// The authenticated user's trips appear newest first by default. Use `sort` to
+/// change the order.
+#[api_route("/trips", get)]
 pub async fn handler(
     State(state): State<AppState>,
     auth: AuthUser,
     Query(query): Query<TripQuery>,
     headers: HeaderMap,
-) -> Response {
+) -> Result<WithPage<List<TripResponse>>, Internal> {
     let format = negotiate_format(&headers);
     let trips = match (db::trips::GetAll {
         user_id: auth.user_id,
@@ -202,7 +207,7 @@ pub async fn handler(
     {
         Ok(trips) => trips,
         Err(err) => {
-            return AppError::from(err).into_format_response(format);
+            return Err(internal(err, format));
         }
     };
 
@@ -222,32 +227,26 @@ pub async fn handler(
             error: query.error,
             success: query.success,
         };
-        crate::server::pages::trips::render_page(responses, sort, feedback)
+        Ok(WithPage::Page(crate::server::pages::trips::render_page(
+            responses, sort, feedback,
+        )))
     } else {
-        TripResponse::into_format_response(&responses, format, StatusCode::OK)
+        Ok(WithPage::Data(List(responses, format)))
     }
 }
 
-/// `OpenAPI` metadata for the list trips endpoint.
-pub fn handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("List trips for the authenticated user.")
-            .response_with::<200, Json<Vec<TripResponse>>, _>(|mut res| {
-                super::add_multi_format_docs::<TripResponse>(res.inner());
-                res
-            }),
-        401 | 500 => ErrorResponse,
-    )
-    .tag("trips")
-}
-
+/// Get a trip by ID.
+///
+/// The response includes the date range, journey count and travel types for the
+/// selected trip.
+#[api_route("/trips/{id}", get)]
 pub async fn get_trip_handler(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(id): Path<i64>,
     Query(feedback): Query<FormFeedback>,
     headers: HeaderMap,
-) -> Response {
+) -> Result<WithPage<Formatted<TripResponse>>, LookupError> {
     let format = negotiate_format(&headers);
 
     let trip = match (db::trips::GetById {
@@ -259,20 +258,15 @@ pub async fn get_trip_handler(
     {
         Ok(Some(trip)) => trip,
         Ok(None) => {
-            return if format == super::ResponseFormat::Html {
-                crate::server::pages::not_found::page().await
+            return Err(if format == super::ResponseFormat::Html {
+                NotFound::Page(crate::server::pages::not_found::html())
             } else {
-                (
-                    StatusCode::NOT_FOUND,
-                    Json(ErrorResponse {
-                        error: "trip not found".to_owned(),
-                    }),
-                )
-                    .into_response()
-            };
+                NotFound::new("trip not found", super::ResponseFormat::Json)
+            }
+            .into());
         }
         Err(err) => {
-            return AppError::from(err).into_format_response(format);
+            return Err(internal(err, format).into());
         }
     };
 
@@ -300,24 +294,18 @@ pub async fn get_trip_handler(
         .map(UnassignedHopRow::from)
         .collect();
 
-        crate::server::pages::trip_detail::render_page(trip, trip_hops, unassigned_hops, feedback)
+        Ok(WithPage::Page(
+            crate::server::pages::trip_detail::render_page(
+                trip,
+                trip_hops,
+                unassigned_hops,
+                feedback,
+            ),
+        ))
     } else {
         let response = TripResponse::from(trip);
-        TripResponse::single_format_response(&response, format, StatusCode::OK)
+        Ok(WithPage::Data(Formatted(response, format)))
     }
-}
-
-/// `OpenAPI` metadata for the get trip by ID endpoint.
-pub fn get_trip_handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("Get a single trip by ID.")
-            .response_with::<200, Json<TripResponse>, _>(|mut res| {
-                super::add_multi_format_docs::<TripResponse>(res.inner());
-                res
-            }),
-        401 | 404 | 500 => ErrorResponse,
-    )
-    .tag("trips")
 }
 
 /// Request body for creating a new trip.
@@ -360,28 +348,28 @@ impl MultiFormatResponse for AutoGroupResponse {
     }
 }
 
-fn redirect_back_or(headers: &HeaderMap, fallback: &str) -> Response {
+fn redirect_back_or(headers: &HeaderMap, fallback: &str) -> Redirect {
     if let Some(referer) = headers.get(header::REFERER).and_then(|v| v.to_str().ok()) {
-        Redirect::to(referer).into_response()
+        Redirect::to(referer)
     } else {
-        Redirect::to(fallback).into_response()
+        Redirect::to(fallback)
     }
 }
 
+/// Create a trip.
+///
+/// Provide a non-empty `name` as JSON or a URL-encoded form.
+#[api_route("/trips", post)]
 pub async fn create_handler(
     State(state): State<AppState>,
     auth: AuthUser,
     headers: HeaderMap,
-    body: axum::body::Bytes,
-) -> Response {
+    FormOrJson(req): FormOrJson<CreateTripRequest>,
+) -> Result<Web<Formatted<TripResponse, 201>>, WriteError> {
     let format = negotiate_format(&headers);
-    let req: CreateTripRequest = match FormOrJson::<CreateTripRequest>::parse(&headers, &body) {
-        Ok(r) => r,
-        Err(err) => return err.into_format_response(format),
-    };
 
     if req.name.trim().is_empty() {
-        return AppError::MissingField("name is required").into_format_response(format);
+        return Err(BadRequest::new("name is required", format).into());
     }
 
     let id = match (db::trips::Create {
@@ -392,11 +380,11 @@ pub async fn create_handler(
     .await
     {
         Ok(id) => id,
-        Err(err) => return AppError::from(err).into_format_response(format),
+        Err(err) => return Err(internal(err, format).into()),
     };
 
     if is_form_request(&headers) {
-        Redirect::to(&format!("/trips/{id}")).into_response()
+        Ok(Web::redirect(&format!("/trips/{id}")))
     } else {
         let response = TripResponse {
             id,
@@ -406,36 +394,25 @@ pub async fn create_handler(
             hop_count: 0,
             travel_types: Vec::new(),
         };
-        TripResponse::single_format_response(&response, format, StatusCode::CREATED)
+        Ok(Web::Data(Formatted(response, format)))
     }
 }
 
-/// `OpenAPI` metadata for the create trip endpoint.
-pub fn create_handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("Create a named trip for the authenticated user.")
-            .input::<FormOrJson<CreateTripRequest>>(),
-        201 => TripResponse,
-        400 | 401 | 500 => ErrorResponse,
-    )
-    .tag("trips")
-}
-
+/// Rename a trip.
+///
+/// Send a non-empty `name` with `PUT` or `POST`.
+#[api_route("/trips/{id}", put, post)]
 pub async fn update_handler(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(id): Path<i64>,
     headers: HeaderMap,
-    body: axum::body::Bytes,
-) -> Response {
+    FormOrJson(req): FormOrJson<UpdateTripRequest>,
+) -> Result<Web<Formatted<StatusResponse>>, UpdateError> {
     let format = negotiate_format(&headers);
-    let req: UpdateTripRequest = match FormOrJson::<UpdateTripRequest>::parse(&headers, &body) {
-        Ok(r) => r,
-        Err(err) => return err.into_format_response(format),
-    };
 
     if req.name.trim().is_empty() {
-        return AppError::MissingField("name is required").into_format_response(format);
+        return Err(BadRequest::new("name is required", format).into());
     }
 
     match (db::trips::Update {
@@ -448,38 +425,32 @@ pub async fn update_handler(
     {
         Ok(true) => {
             if is_form_request(&headers) {
-                redirect_back_or(&headers, &format!("/trips/{id}"))
+                Ok(Web::Redirect(redirect_back_or(
+                    &headers,
+                    &format!("/trips/{id}"),
+                )))
             } else {
                 let response = StatusResponse {
                     status: "ok".to_string(),
                 };
-                StatusResponse::single_format_response(&response, format, StatusCode::OK)
+                Ok(Web::Data(Formatted(response, format)))
             }
         }
-        Ok(false) => {
-            ErrorResponse::into_format_response("trip not found", format, StatusCode::NOT_FOUND)
-        }
-        Err(err) => AppError::from(err).into_format_response(format),
+        Ok(false) => Err(NotFound::new("trip not found", format).into()),
+        Err(err) => Err(internal(err, format).into()),
     }
 }
 
-/// `OpenAPI` metadata for the update trip endpoint.
-pub fn update_handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("Update a trip name.")
-            .input::<FormOrJson<UpdateTripRequest>>(),
-        200 => StatusResponse,
-        400 | 401 | 404 | 500 => ErrorResponse,
-    )
-    .tag("trips")
-}
-
+/// Delete a trip.
+///
+/// The journeys remain in the account and become unassigned.
+#[api_route("/trips/{id}", delete)]
 pub async fn delete_handler(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(id): Path<i64>,
     headers: HeaderMap,
-) -> Response {
+) -> Result<Web<Formatted<StatusResponse>>, LookupError> {
     let format = negotiate_format(&headers);
     match (db::trips::Delete {
         id,
@@ -490,42 +461,31 @@ pub async fn delete_handler(
     {
         Ok(true) => {
             if is_form_request(&headers) {
-                redirect_back_or(&headers, "/trips")
+                Ok(Web::Redirect(redirect_back_or(&headers, "/trips")))
             } else {
                 let response = StatusResponse {
                     status: "ok".to_string(),
                 };
-                StatusResponse::single_format_response(&response, format, StatusCode::OK)
+                Ok(Web::Data(Formatted(response, format)))
             }
         }
-        Ok(false) => {
-            ErrorResponse::into_format_response("trip not found", format, StatusCode::NOT_FOUND)
-        }
-        Err(err) => AppError::from(err).into_format_response(format),
+        Ok(false) => Err(NotFound::new("trip not found", format).into()),
+        Err(err) => Err(internal(err, format).into()),
     }
 }
 
-/// `OpenAPI` metadata for the delete trip endpoint.
-pub fn delete_handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("Delete a trip. Assigned journeys are unassigned via FK set null."),
-        200 => StatusResponse,
-        401 | 404 | 500 => ErrorResponse,
-    )
-    .tag("trips")
-}
-
+/// Group unassigned journeys into trips.
+///
+/// Use `gap_days` to set the maximum gap between journeys in a trip. It defaults to
+/// three days.
+#[api_route("/trips/auto-group", post)]
 pub async fn auto_group_handler(
     State(state): State<AppState>,
     auth: AuthUser,
     headers: HeaderMap,
-    body: axum::body::Bytes,
-) -> Response {
+    FormOrJson(req): FormOrJson<AutoGroupRequest>,
+) -> Result<Web<Formatted<AutoGroupResponse>>, WriteError> {
     let format = negotiate_format(&headers);
-    let req: AutoGroupRequest = match FormOrJson::<AutoGroupRequest>::parse(&headers, &body) {
-        Ok(r) => r,
-        Err(err) => return err.into_format_response(format),
-    };
 
     let gap_days = req.gap_days.unwrap_or(3);
     let created = match (db::trips::AutoGroup {
@@ -536,44 +496,32 @@ pub async fn auto_group_handler(
     .await
     {
         Ok(created) => created,
-        Err(err) => return AppError::from(err).into_format_response(format),
+        Err(err) => return Err(internal(err, format).into()),
     };
 
     if is_form_request(&headers) {
-        redirect_back_or(&headers, "/trips")
+        Ok(Web::Redirect(redirect_back_or(&headers, "/trips")))
     } else {
         let response = AutoGroupResponse { created };
-        AutoGroupResponse::single_format_response(&response, format, StatusCode::OK)
+        Ok(Web::Data(Formatted(response, format)))
     }
 }
 
-/// `OpenAPI` metadata for the auto-group journeys endpoint.
-pub fn auto_group_handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("Automatically group unassigned journeys into trips by date proximity.")
-            .input::<FormOrJson<AutoGroupRequest>>(),
-        200 => AutoGroupResponse,
-        400 | 401 | 500 => ErrorResponse,
-    )
-    .tag("trips")
-}
-
+/// Assign a journey to a trip.
+///
+/// Send `journey_id` in the request body and the trip `id` in the path.
+#[api_route("/trips/{id}/journeys", post)]
 pub async fn assign_journey_handler(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(id): Path<i64>,
     headers: HeaderMap,
-    body: axum::body::Bytes,
-) -> Response {
+    FormOrJson(req): FormOrJson<AssignJourneyRequest>,
+) -> Result<Web<Formatted<StatusResponse>>, UpdateError> {
     let format = negotiate_format(&headers);
-    let req: AssignJourneyRequest = match FormOrJson::<AssignJourneyRequest>::parse(&headers, &body)
-    {
-        Ok(r) => r,
-        Err(err) => return err.into_format_response(format),
-    };
 
     if req.journey_id == 0 {
-        return AppError::MissingField("journey_id is required").into_format_response(format);
+        return Err(BadRequest::new("journey_id is required", format).into());
     }
 
     match (db::trips::AssignHop {
@@ -586,40 +534,32 @@ pub async fn assign_journey_handler(
     {
         Ok(true) => {
             if is_form_request(&headers) {
-                redirect_back_or(&headers, &format!("/trips/{id}"))
+                Ok(Web::Redirect(redirect_back_or(
+                    &headers,
+                    &format!("/trips/{id}"),
+                )))
             } else {
                 let response = StatusResponse {
                     status: "ok".to_string(),
                 };
-                StatusResponse::single_format_response(&response, format, StatusCode::OK)
+                Ok(Web::Data(Formatted(response, format)))
             }
         }
-        Ok(false) => ErrorResponse::into_format_response(
-            "trip or journey not found",
-            format,
-            StatusCode::NOT_FOUND,
-        ),
-        Err(err) => AppError::from(err).into_format_response(format),
+        Ok(false) => Err(NotFound::new("trip or journey not found", format).into()),
+        Err(err) => Err(internal(err, format).into()),
     }
 }
 
-/// `OpenAPI` metadata for the assign journey to trip endpoint.
-pub fn assign_journey_handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("Assign a journey to a trip.")
-            .input::<FormOrJson<AssignJourneyRequest>>(),
-        200 => StatusResponse,
-        400 | 401 | 404 | 500 => ErrorResponse,
-    )
-    .tag("trips")
-}
-
+/// Remove a journey from a trip.
+///
+/// The journey remains in the account and becomes unassigned.
+#[api_route("/trips/{id}/journeys/{journey_id}", delete)]
 pub async fn unassign_journey_handler(
     State(state): State<AppState>,
     auth: AuthUser,
     Path((id, journey_id)): Path<(i64, i64)>,
     headers: HeaderMap,
-) -> Response {
+) -> Result<Web<Formatted<StatusResponse>>, LookupError> {
     let format = negotiate_format(&headers);
 
     let in_trip = match (db::hops::ExistsInTrip {
@@ -631,15 +571,11 @@ pub async fn unassign_journey_handler(
     .await
     {
         Ok(exists) => exists,
-        Err(err) => return AppError::from(err).into_format_response(format),
+        Err(err) => return Err(internal(err, format).into()),
     };
 
     if !in_trip {
-        return ErrorResponse::into_format_response(
-            "journey not found in trip",
-            format,
-            StatusCode::NOT_FOUND,
-        );
+        return Err(NotFound::new("journey not found in trip", format).into());
     }
 
     match (db::trips::UnassignHop {
@@ -651,27 +587,18 @@ pub async fn unassign_journey_handler(
     {
         Ok(true) => {
             if is_form_request(&headers) {
-                redirect_back_or(&headers, &format!("/trips/{id}"))
+                Ok(Web::Redirect(redirect_back_or(
+                    &headers,
+                    &format!("/trips/{id}"),
+                )))
             } else {
                 let response = StatusResponse {
                     status: "ok".to_string(),
                 };
-                StatusResponse::single_format_response(&response, format, StatusCode::OK)
+                Ok(Web::Data(Formatted(response, format)))
             }
         }
-        Ok(false) => {
-            ErrorResponse::into_format_response("journey not found", format, StatusCode::NOT_FOUND)
-        }
-        Err(err) => AppError::from(err).into_format_response(format),
+        Ok(false) => Err(NotFound::new("journey not found", format).into()),
+        Err(err) => Err(internal(err, format).into()),
     }
-}
-
-/// `OpenAPI` metadata for the unassign journey from trip endpoint.
-pub fn unassign_journey_handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("Remove a journey from a trip."),
-        200 => StatusResponse,
-        401 | 404 | 500 => ErrorResponse,
-    )
-    .tag("trips")
 }

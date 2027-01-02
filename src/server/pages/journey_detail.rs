@@ -20,10 +20,6 @@ use crate::{
         routes::journeys::JourneyTravelType,
     },
 };
-use axum::{
-    http::StatusCode,
-    response::{IntoResponse, Response},
-};
 use boat_section::BoatSection;
 use edit_form::EditForm;
 use flight_section::{FlightSection, FlightVerificationView};
@@ -50,7 +46,7 @@ pub fn render_page(
     attachments: Vec<db::attachments::Row>,
     opensky_verification: Option<status_enrichments::Row>,
     share_tokens: Vec<journey_share_tokens::Row>,
-) -> Response {
+) -> axum::response::Html<String> {
     let html = view! {
         <JourneyDetailPage
             error_msg=feedback.error
@@ -62,7 +58,7 @@ pub fn render_page(
             share_tokens=share_tokens
         />
     };
-    (StatusCode::OK, axum::response::Html(html.to_html())).into_response()
+    axum::response::Html(html.to_html())
 }
 
 fn travel_type_class(tt: &TravelType) -> &'static str {

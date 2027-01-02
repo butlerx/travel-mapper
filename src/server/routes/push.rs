@@ -1,20 +1,17 @@
-use super::{
-    ErrorResponse, MultiFormatResponse, StatusResponse, multi_format_docs, negotiate_format,
-};
+use super::output::{Formatted, Internal, LookupError, NotFound, Web, internal};
+use super::{MultiFormatResponse, StatusResponse, negotiate_format};
 use crate::{
     db,
-    server::{AppState, error::AppError, extractors::AuthUser},
+    server::{
+        AppState,
+        extractors::{AuthUser, FormOrJson},
+    },
 };
-use aide::transform::TransformOperation;
-use axum::{
-    Json,
-    body::Bytes,
-    extract::State,
-    http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Redirect, Response},
-};
+use axum::response::NoContent;
+use axum::{Json, extract::State, http::HeaderMap};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use travel_mapper_macros::api_route;
 
 /// Push subscription encryption keys for Web Push notifications.
 #[derive(Debug, Deserialize, Default, JsonSchema)]
@@ -51,21 +48,16 @@ pub struct VapidPublicKeyResponse {
     pub key: String,
 }
 
+/// Save a Web Push subscription.
+///
+/// The server creates or updates the subscription for this browser's endpoint.
+#[api_route("/auth/push-subscribe", post)]
 pub async fn subscribe_handler(
     State(state): State<AppState>,
     auth: AuthUser,
     headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    let parsed =
-        match crate::server::extractors::FormOrJson::<SubscribeRequest>::parse(&headers, &body) {
-            Ok(v) => v,
-            Err(err) => {
-                let format = negotiate_format(&headers);
-                return err.into_format_response(format);
-            }
-        };
-
+    FormOrJson(parsed): FormOrJson<SubscribeRequest>,
+) -> Result<Web<Formatted<StatusResponse, 201>>, Internal> {
     match (db::push_subscriptions::Create {
         user_id: auth.user_id,
         endpoint: &parsed.endpoint,
@@ -78,46 +70,31 @@ pub async fn subscribe_handler(
         Ok(_) => {
             let format = negotiate_format(&headers);
             if format == super::ResponseFormat::Html {
-                Redirect::to("/settings").into_response()
+                Ok(Web::redirect("/settings"))
             } else {
                 let response = StatusResponse {
                     status: "subscribed".to_string(),
                 };
-                StatusResponse::single_format_response(&response, format, StatusCode::CREATED)
+                Ok(Web::Data(Formatted(response, format)))
             }
         }
         Err(err) => {
             let format = negotiate_format(&headers);
-            AppError::from(err).into_format_response(format)
+            Err(internal(err, format))
         }
     }
 }
 
-/// `OpenAPI` metadata for the subscribe to push notifications endpoint.
-pub fn subscribe_handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("Store or update a Web Push subscription for the authenticated user."),
-        201 => StatusResponse,
-        401 | 500 => ErrorResponse,
-    )
-    .tag("auth")
-}
-
+/// Remove a Web Push subscription.
+///
+/// Send the subscription's `endpoint` to stop notifications for that browser.
+#[api_route("/auth/push-subscribe", delete)]
 pub async fn unsubscribe_handler(
     State(state): State<AppState>,
     auth: AuthUser,
     headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    let parsed =
-        match crate::server::extractors::FormOrJson::<UnsubscribeRequest>::parse(&headers, &body) {
-            Ok(v) => v,
-            Err(err) => {
-                let format = negotiate_format(&headers);
-                return err.into_format_response(format);
-            }
-        };
-
+    FormOrJson(parsed): FormOrJson<UnsubscribeRequest>,
+) -> Result<Web<NoContent>, Internal> {
     match (db::push_subscriptions::DeleteByUserAndEndpoint {
         user_id: auth.user_id,
         endpoint: &parsed.endpoint,
@@ -128,42 +105,31 @@ pub async fn unsubscribe_handler(
         Ok(_) => {
             let format = negotiate_format(&headers);
             if format == super::ResponseFormat::Html {
-                Redirect::to("/settings").into_response()
+                Ok(Web::redirect("/settings"))
             } else {
-                StatusCode::NO_CONTENT.into_response()
+                Ok(Web::Data(NoContent))
             }
         }
         Err(err) => {
             let format = negotiate_format(&headers);
-            AppError::from(err).into_format_response(format)
+            Err(internal(err, format))
         }
     }
 }
 
-/// `OpenAPI` metadata for the unsubscribe from push notifications endpoint.
-pub fn unsubscribe_handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("Delete a Web Push subscription for the authenticated user."),
-        401 | 500 => ErrorResponse,
-    )
-    .tag("auth")
-}
-
-pub async fn vapid_key_handler(State(state): State<AppState>, _auth: AuthUser) -> Response {
+/// Get the VAPID public key.
+///
+/// Use this key to subscribe to Web Push. The server returns `404` if no key is
+/// configured.
+#[api_route("/auth/vapid-public-key", get)]
+pub async fn vapid_key_handler(
+    State(state): State<AppState>,
+    _auth: AuthUser,
+) -> Result<Json<VapidPublicKeyResponse>, LookupError> {
     match state.vapid_public_key {
-        Some(key) => (StatusCode::OK, Json(VapidPublicKeyResponse { key })).into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
+        Some(key) => Ok(Json(VapidPublicKeyResponse { key })),
+        None => Err(NotFound::Empty.into()),
     }
-}
-
-/// `OpenAPI` metadata for the VAPID public key endpoint.
-pub fn vapid_key_handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("Get the configured VAPID public key used for browser push subscriptions."),
-        200 => VapidPublicKeyResponse,
-        401 | 404 | 500 => ErrorResponse,
-    )
-    .tag("auth")
 }
 
 #[cfg(test)]

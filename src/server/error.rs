@@ -28,18 +28,6 @@ pub(crate) enum AppError {
     #[error("invalid credentials")]
     InvalidCredentials,
 
-    #[error("{0}")]
-    Forbidden(&'static str),
-
-    #[error("username already exists")]
-    UsernameExists,
-
-    #[error("{0}")]
-    Conflict(&'static str),
-
-    #[error("{0}")]
-    TooManyRequests(String),
-
     #[error("password hashing failed: {0}")]
     PasswordHash(argon2::password_hash::Error),
 
@@ -79,9 +67,6 @@ impl AppError {
             | Self::InvalidGenericCsv(_)
             | Self::BodyRead(_) => StatusCode::BAD_REQUEST,
             Self::InvalidCredentials => StatusCode::UNAUTHORIZED,
-            Self::Forbidden(_) => StatusCode::FORBIDDEN,
-            Self::UsernameExists | Self::Conflict(_) => StatusCode::CONFLICT,
-            Self::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType(_) => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::StorageDisabled => StatusCode::NOT_IMPLEMENTED,
@@ -98,7 +83,11 @@ impl AppError {
     #[must_use]
     pub(crate) fn into_format_response(self, format: ResponseFormat) -> Response {
         let status = self.status();
-        let msg = match &self {
+        ErrorResponse::into_format_response(self.public_message(), format, status)
+    }
+
+    pub(crate) fn public_message(&self) -> String {
+        match self {
             Self::Db(_)
             | Self::PasswordHash(_)
             | Self::Crypto(_)
@@ -109,8 +98,7 @@ impl AppError {
                 "internal server error".to_owned()
             }
             _ => self.to_string(),
-        };
-        ErrorResponse::into_format_response(msg, format, status)
+        }
     }
 }
 

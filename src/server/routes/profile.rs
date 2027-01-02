@@ -1,22 +1,17 @@
-use super::{ErrorResponse, MultiFormatResponse, StatusResponse, negotiate_format};
+use super::output::{Formatted, Internal, Web, internal};
+use super::{StatusResponse, negotiate_format};
 use crate::{
     db,
     server::{
         AppState,
-        error::AppError,
         extractors::{AuthUser, FormOrJson},
         session::is_form_request,
     },
 };
-use aide::transform::TransformOperation;
-use axum::{
-    body::Bytes,
-    extract::State,
-    http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Redirect, Response},
-};
+use axum::{extract::State, http::HeaderMap};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use travel_mapper_macros::api_route;
 
 /// Request body for updating user profile.
 #[derive(Default, Deserialize, JsonSchema)]
@@ -25,20 +20,16 @@ pub struct UpdateProfileRequest {
     pub last_name: String,
 }
 
+/// Update the account profile.
+///
+/// Send the user's first and last names as JSON or a URL-encoded form.
+#[api_route("/auth/profile", post)]
 pub async fn handler(
     State(state): State<AppState>,
     auth: AuthUser,
     headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    let parsed = match FormOrJson::<UpdateProfileRequest>::parse(&headers, &body) {
-        Ok(v) => v,
-        Err(err) => {
-            let format = negotiate_format(&headers);
-            return err.into_format_response(format);
-        }
-    };
-
+    FormOrJson(parsed): FormOrJson<UpdateProfileRequest>,
+) -> Result<Web<Formatted<StatusResponse>>, Internal> {
     if let Err(err) = (db::users::UpdateProfile {
         user_id: auth.user_id,
         first_name: parsed.first_name.trim(),
@@ -48,28 +39,18 @@ pub async fn handler(
     .await
     {
         let format = negotiate_format(&headers);
-        return AppError::from(err).into_format_response(format);
+        return Err(internal(err, format));
     }
 
     if is_form_request(&headers) {
-        Redirect::to("/settings?profile=updated").into_response()
+        Ok(Web::redirect("/settings?profile=updated"))
     } else {
         let format = negotiate_format(&headers);
         let resp = StatusResponse {
             status: "ok".to_owned(),
         };
-        StatusResponse::single_format_response(&resp, format, StatusCode::OK)
+        Ok(Web::Data(Formatted(resp, format)))
     }
-}
-
-/// `OpenAPI` metadata for the update profile endpoint.
-pub fn handler_docs(op: TransformOperation) -> TransformOperation {
-    op.description("Update the authenticated user's profile (first and last name).")
-        .input::<FormOrJson<UpdateProfileRequest>>()
-        .response::<200, axum::Json<StatusResponse>>()
-        .response::<401, axum::Json<ErrorResponse>>()
-        .response::<500, axum::Json<ErrorResponse>>()
-        .tag("auth")
 }
 
 #[cfg(test)]

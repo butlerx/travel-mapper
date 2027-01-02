@@ -1,16 +1,16 @@
-use super::{ErrorResponse, MultiFormatResponse, multi_format_docs, negotiate_format};
+use super::output::{Internal, List, LookupError, NotFound};
+use super::{MultiFormatResponse, negotiate_format};
 use crate::{
     db,
     server::{AppState, extractors::AuthUser},
 };
-use aide::transform::TransformOperation;
 use axum::{
     extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
-    response::Response,
+    http::HeaderMap,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use travel_mapper_macros::api_route;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct EnrichmentResponse {
@@ -129,13 +129,19 @@ impl MultiFormatResponse for EnrichmentResponse {
     }
 }
 
+/// List enrichments for a journey.
+///
+/// Returns status records from each provider.
+///
+/// Pass `?include_raw=true` to include the original provider JSON.
+#[api_route("/journeys/{id}/enrichments", get, tag = "enrichments")]
 pub async fn handler(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(journey_id): Path<i64>,
     Query(params): Query<EnrichmentQuery>,
     headers: HeaderMap,
-) -> Response {
+) -> Result<List<EnrichmentResponse>, LookupError> {
     let format = negotiate_format(&headers);
 
     let hop = match (db::hops::GetById {
@@ -147,18 +153,10 @@ pub async fn handler(
     {
         Ok(Some(h)) => h,
         Ok(None) => {
-            return ErrorResponse::into_format_response(
-                "journey not found",
-                format,
-                StatusCode::NOT_FOUND,
-            );
+            return Err(NotFound::new("journey not found", format).into());
         }
         Err(e) => {
-            return ErrorResponse::into_format_response(
-                format!("database error: {e}"),
-                format,
-                StatusCode::INTERNAL_SERVER_ERROR,
-            );
+            return Err(Internal::new(format!("database error: {e}"), format).into());
         }
     };
 
@@ -168,11 +166,7 @@ pub async fn handler(
     {
         Ok(rows) => rows,
         Err(e) => {
-            return ErrorResponse::into_format_response(
-                format!("database error: {e}"),
-                format,
-                StatusCode::INTERNAL_SERVER_ERROR,
-            );
+            return Err(Internal::new(format!("database error: {e}"), format).into());
         }
     };
 
@@ -181,19 +175,5 @@ pub async fn handler(
         .map(|r| EnrichmentResponse::from_row(r, &hop.start_date, params.include_raw))
         .collect();
 
-    EnrichmentResponse::into_format_response(&items, format, StatusCode::OK)
-}
-
-pub fn handler_docs(op: TransformOperation) -> TransformOperation {
-    let op = op
-        .summary("List enrichments for a journey")
-        .description(
-            "Return all status enrichment records (one per provider) for a journey. \
-             Pass `?include_raw=true` to include the raw provider JSON.",
-        )
-        .tag("enrichments");
-    multi_format_docs!(op,
-        200 => EnrichmentResponse,
-        404 | 500 => ErrorResponse,
-    )
+    Ok(List(items, format))
 }

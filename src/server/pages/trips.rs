@@ -3,10 +3,6 @@ use crate::server::{
     components::{NavBar, Shell},
     routes::trips::{TripResponse, TripSort},
 };
-use axum::{
-    http::StatusCode,
-    response::{IntoResponse, Response},
-};
 use leptos::prelude::*;
 
 /// Travel types in display order paired with their glyphs.
@@ -39,11 +35,11 @@ pub(crate) fn render_page(
     trips: Vec<TripResponse>,
     sort: TripSort,
     feedback: FormFeedback,
-) -> Response {
+) -> axum::response::Html<String> {
     let html = view! {
         <TripsPage trips=trips sort=sort error=feedback.error success=feedback.success />
     };
-    (StatusCode::OK, axum::response::Html(html.to_html())).into_response()
+    axum::response::Html(html.to_html())
 }
 
 #[component]

@@ -6,10 +6,6 @@ use crate::{
         routes::journeys::JourneyTravelType,
     },
 };
-use axum::{
-    http::StatusCode,
-    response::{IntoResponse, Response},
-};
 use leptos::prelude::*;
 use serde_json;
 
@@ -70,7 +66,7 @@ pub(crate) fn render_page(
     trip_journeys: Vec<TripHopRow>,
     unassigned_journeys: Vec<UnassignedHopRow>,
     feedback: FormFeedback,
-) -> Response {
+) -> axum::response::Html<String> {
     let html = view! {
         <TripDetailPage
             trip=trip
@@ -80,7 +76,7 @@ pub(crate) fn render_page(
             success=feedback.success
         />
     };
-    (StatusCode::OK, axum::response::Html(html.to_html())).into_response()
+    axum::response::Html(html.to_html())
 }
 
 fn travel_type_emoji(travel_type: &str) -> &'static str {

@@ -1,26 +1,23 @@
-use super::{
-    ErrorResponse, MultiFormatResponse, ResponseFormat, StatusResponse, multi_format_docs,
-    negotiate_format,
-};
+use super::output::{Formatted, Web};
+use super::{ResponseFormat, StatusResponse, negotiate_format};
 use crate::{
     db,
     server::{AppState, extractors::AuthUser, session::clear_session_cookie},
 };
-use aide::transform::TransformOperation;
-use axum::{
-    extract::State,
-    http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Redirect, Response},
-};
+use axum::{extract::State, http::HeaderMap};
 use axum_extra::extract::CookieJar;
+use travel_mapper_macros::api_route;
 
-/// Log out and invalidate the current session.
+/// Log out of the current session.
+///
+/// The server invalidates the session and clears its cookie.
+#[api_route("/auth/logout", post)]
 pub async fn handler(
     State(state): State<AppState>,
     jar: CookieJar,
     headers: HeaderMap,
     auth: AuthUser,
-) -> (CookieJar, Response) {
+) -> (CookieJar, Web<Formatted<StatusResponse>>) {
     if let Some(cookie) = jar.get("session_id") {
         let _ = (db::sessions::Delete {
             token: cookie.value(),
@@ -35,22 +32,12 @@ pub async fn handler(
     (
         updated_jar,
         if format == ResponseFormat::Html {
-            Redirect::to("/login").into_response()
+            Web::redirect("/login")
         } else {
             let response = StatusResponse {
                 status: "ok".to_string(),
             };
-            StatusResponse::single_format_response(&response, format, StatusCode::OK)
+            Web::Data(Formatted(response, format))
         },
     )
-}
-
-/// `OpenAPI` metadata for the logout endpoint.
-pub fn handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("Log out and invalidate the current session."),
-        200 => StatusResponse,
-        401 => ErrorResponse,
-    )
-    .tag("auth")
 }

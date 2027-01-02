@@ -1,22 +1,20 @@
-use super::{ErrorResponse, MultiFormatResponse, multi_format_docs, negotiate_format};
+use super::output::{Formatted, Internal, WithPage, internal};
+use super::{MultiFormatResponse, negotiate_format};
 use crate::{
     db,
     server::{
         AppState,
-        error::AppError,
         extractors::AuthUser,
         pages::stats::{CountedItem, StatsQuery, compute_detailed_stats},
     },
 };
-use aide::transform::TransformOperation;
 use axum::{
-    Json,
     extract::{Query, State},
-    http::{HeaderMap, StatusCode},
-    response::Response,
+    http::HeaderMap,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
+use travel_mapper_macros::api_route;
 
 /// A ranked entry in a stats breakdown (airlines, routes, countries, etc.).
 #[derive(Debug, Default, Serialize, JsonSchema)]
@@ -135,12 +133,16 @@ impl From<crate::server::pages::stats::DetailedStats> for StatsResponse {
     }
 }
 
+/// Get travel statistics.
+///
+/// Use `year` and `travel_type` to filter the authenticated user's journeys.
+#[api_route("/stats", get)]
 pub async fn handler(
     State(state): State<AppState>,
     auth: AuthUser,
     Query(query): Query<StatsQuery>,
     headers: HeaderMap,
-) -> Response {
+) -> Result<WithPage<Formatted<StatsResponse>>, Internal> {
     let format = negotiate_format(&headers);
 
     let all_rows = match (db::hops::GetAllForStats {
@@ -150,7 +152,7 @@ pub async fn handler(
     .await
     {
         Ok(rows) => rows,
-        Err(err) => return AppError::from(err).into_format_response(format),
+        Err(err) => return Err(internal(err, format)),
     };
 
     let detailed = compute_detailed_stats(
@@ -160,22 +162,11 @@ pub async fn handler(
     );
 
     if format == super::ResponseFormat::Html {
-        crate::server::pages::stats::render_page(detailed)
+        Ok(WithPage::Page(crate::server::pages::stats::render_page(
+            detailed,
+        )))
     } else {
         let response = StatsResponse::from(detailed);
-        StatsResponse::single_format_response(&response, format, StatusCode::OK)
+        Ok(WithPage::Data(Formatted(response, format)))
     }
-}
-
-/// `OpenAPI` metadata for the stats endpoint.
-pub fn handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("Aggregated travel statistics for the authenticated user.")
-            .response_with::<200, Json<StatsResponse>, _>(|mut res| {
-                super::add_multi_format_docs::<StatsResponse>(res.inner());
-                res
-            }),
-        401 | 500 => ErrorResponse,
-    )
-    .tag("stats")
 }

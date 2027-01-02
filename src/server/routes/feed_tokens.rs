@@ -1,19 +1,23 @@
-use super::{ErrorResponse, MultiFormatResponse, multi_format_docs, negotiate_format};
+use super::output::{Formatted, Internal, LookupError, NotFound, Web, internal};
+use super::{MultiFormatResponse, negotiate_format};
 use crate::{
     db,
-    server::{AppState, error::AppError, extractors::AuthUser, session::sha256_hex},
+    server::{
+        AppState,
+        extractors::{AuthUser, FormOrJson},
+        session::sha256_hex,
+    },
 };
-use aide::transform::TransformOperation;
+use axum::response::NoContent;
 use axum::{
-    body::Bytes,
     extract::{Path, State},
-    http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Redirect, Response},
+    http::HeaderMap,
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use rand::Rng;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use travel_mapper_macros::api_route;
 
 /// Request body for creating a calendar feed token.
 #[derive(Deserialize, Default, JsonSchema)]
@@ -38,21 +42,16 @@ impl MultiFormatResponse for FeedTokenResponse {
     }
 }
 
+/// Create a calendar feed token.
+///
+/// Use the returned token in `/feed/{token}.ics` to subscribe to the calendar.
+#[api_route("/auth/feed-tokens", post)]
 pub async fn create_handler(
     State(state): State<AppState>,
     auth: AuthUser,
     headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    let parsed =
-        match crate::server::extractors::FormOrJson::<FeedTokenRequest>::parse(&headers, &body) {
-            Ok(v) => v,
-            Err(err) => {
-                let format = negotiate_format(&headers);
-                return err.into_format_response(format);
-            }
-        };
-
+    FormOrJson(parsed): FormOrJson<FeedTokenRequest>,
+) -> Result<Web<Formatted<FeedTokenResponse, 201>>, Internal> {
     let mut token_bytes = [0_u8; 32];
     rand::rng().fill_bytes(&mut token_bytes);
     let token = URL_SAFE_NO_PAD.encode(token_bytes);
@@ -70,39 +69,33 @@ pub async fn create_handler(
         Ok(id) => {
             let format = negotiate_format(&headers);
             if format == super::ResponseFormat::Html {
-                Redirect::to("/settings").into_response()
+                Ok(Web::redirect("/settings"))
             } else {
                 let response = FeedTokenResponse {
                     id,
                     token: token_hash,
                     label,
                 };
-                FeedTokenResponse::single_format_response(&response, format, StatusCode::CREATED)
+                Ok(Web::Data(Formatted(response, format)))
             }
         }
         Err(err) => {
             let format = negotiate_format(&headers);
-            AppError::from(err).into_format_response(format)
+            Err(internal(err, format))
         }
     }
 }
 
-/// `OpenAPI` metadata for the create feed token endpoint.
-pub fn create_handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("Create a new calendar feed token."),
-        201 => FeedTokenResponse,
-        401 | 500 => ErrorResponse,
-    )
-    .tag("auth")
-}
-
+/// Revoke a calendar feed token.
+///
+/// The corresponding calendar feed URL stops working.
+#[api_route("/auth/feed-tokens/{id}", delete, post)]
 pub async fn delete_handler(
     State(state): State<AppState>,
     auth: AuthUser,
     headers: HeaderMap,
     Path(id): Path<i64>,
-) -> Response {
+) -> Result<Web<NoContent>, LookupError> {
     match (db::feed_tokens::Delete {
         id,
         user_id: auth.user_id,
@@ -113,29 +106,20 @@ pub async fn delete_handler(
         Ok(true) => {
             let format = negotiate_format(&headers);
             if format == super::ResponseFormat::Html {
-                Redirect::to("/settings").into_response()
+                Ok(Web::redirect("/settings"))
             } else {
-                StatusCode::NO_CONTENT.into_response()
+                Ok(Web::Data(NoContent))
             }
         }
         Ok(false) => {
             let format = negotiate_format(&headers);
-            ErrorResponse::into_format_response("not found", format, StatusCode::NOT_FOUND)
+            Err(NotFound::new("not found", format).into())
         }
         Err(err) => {
             let format = negotiate_format(&headers);
-            AppError::from(err).into_format_response(format)
+            Err(internal(err, format).into())
         }
     }
-}
-
-/// `OpenAPI` metadata for the delete feed token endpoint.
-pub fn delete_handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("Revoke a calendar feed token."),
-        404 | 401 | 500 => ErrorResponse,
-    )
-    .tag("auth")
 }
 
 #[cfg(test)]

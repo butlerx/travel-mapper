@@ -1,6 +1,6 @@
 # Axum Server Style Guide
 
-How to build and structure an axum HTTP service (axum 0.8, aide 0.15,
+How to build and structure an axum HTTP service (axum 0.8, schemars 1.2,
 tower 0.5). The general Rust rules in [`rust-style.md`](rust-style.md) apply
 throughout; this covers what is specific to an axum server. Examples use a
 made-up `orders` service: it stores orders and charges them through a
@@ -25,10 +25,10 @@ src/
   routes/
     problem.rs         #   the service's error body, Problem::response
     openapi.rs         #   the OpenAPI document and /openapi.json
+    output.rs          #   typed HTTP responses and their schemas
     health.rs          #   GET /healthz
     orders.rs          #   one route group: routes(), handlers, error mapping
     orders/
-      docs.rs          #     its OpenAPI operations
       requests.rs      #     its request bodies and query types
       responses.rs     #     its response bodies
   middleware.rs + middleware/  # from_fn functions and the policies they apply
@@ -215,18 +215,14 @@ Services never import from `routes`, and nothing outside `routes`,
 ## 4. Routing
 
 **Do**
-- Give each route group a `routes() -> ApiRouter<Arc<AppState>>` with its
-  paths, handlers and OpenAPI operations, and let `routes.rs` compose them:
+- Return an axum `Router<Arc<AppState>>` from each route group. Merge
+  the API routes and documentation into the main router.
 
   ```rust
   pub fn router(state: AppState, server: &ServerConfig) -> Router {
       let state = Arc::new(state);
-      let mut api = openapi::document();
-      ApiRouter::new()
-          .merge(health::routes())
-          .merge(orders::routes())
-          .route("/openapi.json", get(openapi::serve))
-          .finish_api(&mut api)
+      Router::new()
+          .merge(routes::api_routes())
           .fallback(problem::not_found)
           .method_not_allowed_fallback(problem::method_not_allowed)
           // …the shared middleware, then the outer shell (section 5), its
@@ -246,8 +242,7 @@ Services never import from `routes`, and nothing outside `routes`,
 - Build the router in `router(state, &config.server) -> Router`, separate
   from `serve(listener, app, shutdown, drain)`, so tests drive it without a socket
   and with their own limits.
-- Register documented routes with aide's `api_route`, pairing each handler
-  with its docs function (`post_with(create_order, docs::create_order)`).
+- Annotate public API handlers with `#[api_route]` (section 12).
 - Use `{param}` path syntax, and `{*rest}` for a wildcard; axum 0.8 panics
   at startup on the old `:param` and `*rest` forms. Name segments for what
   they hold: `/accounts/{account}/orders/{order_id}`; resource paths are
@@ -370,10 +365,6 @@ impl<S: Send + Sync> FromRequestParts<S> for ApiKey {
             .ok_or(MissingApiKey)
     }
 }
-
-// Adds no parameters of its own: the route's docs function names the header
-// and its 401.
-impl aide::OperationInput for ApiKey {}
 ```
 
 A handler then takes it like any other extractor, after `State` and the path:
@@ -384,9 +375,8 @@ A handler then takes it like any other extractor, after `State` and the path:
 - Prefer `FromRequestParts`: it doesn't consume the body, so it composes with
   any body extractor. Use `FromRequest` only for the body.
 - When the handler needs the request whole (a protocol that reads the raw
-  path, query and headers itself), take axum's `Request` directly. It is
-  already an extractor, and aide documents it as an input; describe its
-  parameters in the docs function.
+  path, query and headers itself), take axum's `Request` directly.
+  Describe the parameters in the docs function.
 - Give every extractor a rejection that implements `IntoResponse` through
   `Problem::response`, so a failed extraction answers with the service's
   error body.
@@ -397,9 +387,9 @@ A handler then takes it like any other extractor, after `State` and the path:
   ```rust
   .expect("Caller is missing: is the auth middleware applied to this route?")
   ```
-- Implement `aide::OperationInput` for the extractor, describing what it
-  reads, so the OpenAPI document stays complete. An empty impl is enough
-  when it adds no parameters.
+- Implement `openapi::Input` once for a new extractor used in documented
+  handlers. An empty implementation is sufficient for internal state.
+  `AuthUser` already documents both login methods and the 401.
 - Write extractors without `#[async_trait]`: in axum 0.8 `FromRequestParts`
   and `FromRequest` are plain traits with an `async fn`, as above.
 - Implement `OptionalFromRequestParts` when `Option<T>` should mean "absent
@@ -408,16 +398,12 @@ A handler then takes it like any other extractor, after `State` and the path:
 - Accept a JSON body through a `ValidatedJson<T>` extractor, not `Json<T>`.
   It checks `Content-Type`, deserialises with `serde_path_to_error` so the
   error points at the bad field, converts into checked types (`TryFrom`), and
-  answers with `Problem::response` on any failure. Its `OperationInput`
-  delegates to `Json<T>`, so the body stays in the document.
+  answers with `Problem::response` on any failure. Its `Input` implementation
+  can delegate to the one for `Json<T>`.
 
 **Avoid**
 - Parsing headers or query values by hand in several handlers. Write the
   extractor once.
-- A newtype around an existing extractor that only adds an empty
-  `OperationInput` impl. Check aide first: it implements `OperationInput` for
-  `Request`, `Body`, `Parts`, `State`, `Extension`, `Path`, `Query`, `Json` and
-  more.
 - axum's built-in `Json<T>` and `Query<T>` on public endpoints without
   handling their rejections: they answer in plain text, not our error body.
   Wrap them, or map their rejection.
@@ -441,10 +427,8 @@ A handler then takes it like any other extractor, after `State` and the path:
 - Name handlers `<verb>_<resource>` (`get_order`, `create_order`), one
   convention per crate; a handler that serves every method of a protocol is
   named for the protocol.
-- Return concrete types that aide can document: `Json<T>`, `Response` for a
-  protocol handler documented by its docs function, or
-  `Result<Json<T>, E>` where `E: IntoResponse + aide::OperationOutput`, so
-  `?` works. Map each service error to a response in one function in the
+- Return `Json<T>`, `Response`, or `Result<Json<T>, E>` with `E: IntoResponse`
+  to use `?`. Map each service error to a response in one function in the
   route group (section 10).
 - Order extractors `State` → `Path` / `Query` → custom part extractors → the
   body extractor last.
@@ -455,8 +439,6 @@ A handler then takes it like any other extractor, after `State` and the path:
   service, or in a domain crate when they are pure.
 - `match` on a result in every handler just to call `.into_response()` on
   the error. Implement `IntoResponse` for the error and use `?`.
-- `-> impl IntoResponse` on a documented handler. aide can't see through it,
-  so the response drops out of the OpenAPI document.
 
 ---
 
@@ -575,8 +557,7 @@ Three kinds of type, each in its own place:
   (`orders::rejected`).
 - Build every error response through `Problem::response(status, code,
   detail)`. An error type a handler returns implements `IntoResponse`
-  through it and `aide::OperationOutput` (`type Inner = Problem`), so the
-  document shows its body.
+  through it. Document the error status and body in the docs function.
 - Pass an upstream's own error answer through unchanged (status, body,
   `Content-Type`, `WWW-Authenticate`) when the client is better served by it.
 - For a failure on our side (an unreachable dependency, an unusable answer),
@@ -648,27 +629,79 @@ spans and metrics. Keep exporter setup in the service's telemetry module.
 
 ## 12. OpenAPI
 
-**Do**
-- Give each route group a `docs.rs` with one aide docs function per
-  operation: summary, description, tag, inputs and each response with its
-  body type (`.response_with::<400, Json<Problem>, _>(…)`).
-- Assemble the document in `routes/openapi.rs` (`document()` for the
-  metadata, `serve` for `/openapi.json`); `router()` fills it with
-  `finish_api`.
-- Enable aide's `axum`, `axum-json` and `axum-query` features, and use the
-  schemars version aide depends on (schemars 0.9 for aide 0.15), or derived
-  schemas won't satisfy aide's traits.
-- Describe a query the handler reads raw with a `Deserialize + JsonSchema`
-  struct that exists only for the document
-  (`#[expect(dead_code, reason = "describes the query; the handler reads it raw")]`).
-- Test that `/openapi.json` lists the routes and their parameters.
+1. Import `travel_mapper_macros::api_route` and add the attribute above the
+   handler. List multiple methods together if they share an implementation,
+   as in `#[api_route("/trips/{id}", put, post)]`.
+2. Write the public API text in `///` comments. The first paragraph becomes
+   the required summary. A blank line separates it from the optional
+   Markdown description. Use ordinary `//` comments for internal notes.
 
-**Avoid**
-- `.route` for a public endpoint: it works but is left out of the document.
-  Keep `.route` for internal paths like `/openapi.json` itself.
-- Hand-written JSON for the document, or a docs function that drifts from
-  the handler's real responses. When a handler gains a response, its docs
-  function gains it in the same change.
+   ```rust
+   /// List journeys.
+   ///
+   /// Use `type` to filter by travel mode. The newest journeys appear first.
+   #[api_route("/journeys", get)]
+   pub async fn handler(
+       State(state): State<AppState>,
+       auth: AuthUser,
+       Query(query): Query<JourneyQuery>,
+       headers: HeaderMap,
+   ) -> Result<WithPage<List<JourneyResponse>>, Internal> {
+       // ...
+   }
+   ```
+
+3. Import the response types from `super::output`. Derive
+   `schemars::JsonSchema` on request and response bodies. Rustdoc on their
+   fields supplies schema descriptions. The return type describes every
+   success and error the handler can return.
+
+4. Run `cargo test --all-features --lib openapi`. Inspect the result at
+   `/docs` or fetch `/openapi.json`.
+
+Each attribute submits one entry per method to `inventory`.
+`src/server/routes.rs` sorts the entries by path and method and builds both
+the Axum router and the OpenAPI 3.1 document. A new module still needs a
+Rust `mod` declaration. Existing modules need no central registration.
+
+The first URL segment supplies the tag. Override it for nested resources
+with `#[api_route("/journeys/{id}/attachments", get, tag = "attachments")]`. The macro asks each argument type to describe
+itself via `openapi::Input` in `src/server/routes/openapi/input.rs`.
+
+| Handler argument | Generated documentation |
+| --- | --- |
+| `AuthUser` | Bearer token or session cookie and a 401 response |
+| `Path<T>` | Required parameters named by the URL, with scalar or tuple types in capture order |
+| `Query<T>` | Query parameters using serialized field names and required fields |
+| `Json<T>` | Required JSON request body |
+| `FormOrJson<T>` | JSON and URL-encoded bodies with the same schema, plus 400 and 413 errors |
+
+Use `Result<FormOrJson<T>, FormOrJsonRejection>` to handle parse failures
+inside the handler, for example to redirect a browser back to a form.
+The request schema stays the same. Preserve body read errors such as 413
+when customising redirects.
+
+The macro calls `Output::document` for the return type. Axum calls
+`IntoResponse` on the same type at runtime. Both traits live together in
+`src/server/routes/output.rs` for common responses.
+
+| Return type | Documented outcome |
+| --- | --- |
+| `Json<T>` or `CreatedJson<T>` | JSON with status 200 or 201 |
+| `Formatted<T>` or `Formatted<T, 201>` | JSON, CSV and HTML with the specified status (default 200) |
+| `List<T>` | Negotiated collection with status 200 |
+| `WithPage<T>` or `Web<T>` | The inner response plus a custom HTML page or a 303 redirect, respectively |
+| `axum::response::NoContent` | 204 with no body |
+
+`Result<T, E>` combines both sets of responses. For example,
+`Result<Web<NoContent>, LookupError>` covers a deletion, a browser redirect,
+a missing record and an internal error. `(CookieJar, T)` preserves the
+inner responses. Use `response_enum!` for a new combination of outcomes,
+such as the completed and queued responses in `sync.rs`. For a custom
+body, implement both traits once on the type, as in `attachments::Download`.
+
+Reserve plain `.route()` for endpoints outside the API document, such as
+pages, static files and the documentation itself.
 
 ---
 
@@ -700,7 +733,7 @@ spans and metrics. Keep exporter setup in the service's telemetry module.
 - Pass config in rather than setting environment variables; a test that must
   set one runs under `serial_test::serial`.
 - Test that `/openapi.json` lists every route with its parameters, so a route
-  registered with `.route` instead of `api_route` is caught.
+  accidentally registered without `#[api_route]` is caught.
 - No sleeps to wait for state: poll with a deadline, or assert on what was
   recorded.
 - For a proxy or protocol service, add an end-to-end suite that replays

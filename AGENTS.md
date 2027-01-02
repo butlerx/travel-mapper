@@ -178,9 +178,8 @@ static/                             # JS, icons, PWA assets served at runtime
 All imports in a single group — no blank-line separation between local and external.
 
 ```rust
-use super::{ErrorResponse, MultiFormatResponse};
+use super::{ErrorResponse, MultiFormatResponse, openapi::Operation};
 use crate::{db, server::{AppState, extractors::AuthUser}};
-use aide::transform::TransformOperation;
 use axum::{extract::State, http::StatusCode, response::IntoResponse};
 ```
 
@@ -193,7 +192,7 @@ use axum::{extract::State, http::StatusCode, response::IntoResponse};
 | DB             | Return `Result<T, sqlx::Error>`. Propagate with `?`.                                                                         |
 | Domain         | `#[derive(Debug, thiserror::Error)]` enums/structs. Wrap into `sqlx::Error::Decode(Box::new(...))` when needed.              |
 | Web helpers    | Return `Result<T, (StatusCode, String)>` for direct HTTP mapping.                                                            |
-| Route handlers | Return `Response` or `(CookieJar, Response)`. Convert errors via `ErrorResponse::into_format_response(msg, format, status)`. |
+| Route handlers | Use concrete `output::Output` types for API routes, including `Result<T, E>` and `(CookieJar, T)`. |
 
 ## DB / sqlx Patterns
 
@@ -218,8 +217,8 @@ use axum::{extract::State, http::StatusCode, response::IntoResponse};
 
 - Extractors: `State<AppState>`, `AuthUser` (custom `FromRequestParts`), `FormOrJson` (content-type-aware body), `CookieJar`, `HeaderMap`, `Bytes`.
 - Content negotiation: `negotiate_format(&headers)` → `MultiFormatResponse` trait for JSON/CSV/HTML.
-- Form + JSON: `FormOrJson<T>` extractor parses body based on Content-Type; redirect on form success.
-- OpenAPI: `aide` integration — each handler has a `*_docs` function for operation metadata.
+- Form + JSON: `FormOrJson<T>` parses the body based on Content-Type. Use `Result<FormOrJson<T>, FormOrJsonRejection>` for custom redirects on parse failure.
+- OpenAPI: put `///` comments above `#[api_route("/path", get)]` from `travel_mapper_macros`. The first paragraph supplies the summary and later paragraphs supply the Markdown description. The first URL segment supplies the tag. Extractors supply authentication, parameters and request schemas. The return type supplies response schemas and statuses. Use `tag = "attachments"` in the attribute to override the tag. List aliases in the same attribute, such as `#[api_route("/trips/{id}", put, post)]`. See [the route guide](docs/rust-axum.md#12-openapi).
 
 ## Type & Naming Conventions
 

@@ -11,12 +11,11 @@ ssr = ["leptos/ssr"]
 
 [dependencies]
 aes-gcm                     = "0.10"
-aide                        = { version = "0.15", features = ["axum", "axum-extra-cookie", "axum-form", "axum-json", "axum-query", "swagger"] }
 airport-data                = "1.0"
 argon2                      = "0.6"
 async-trait                 = "0.1"
 axum                        = { version = "0.8", features = ["multipart"] }
-axum-extra                  = { version = "0.10", features = ["cookie"] }
+axum-extra                  = { version = "0.12", features = ["cookie"] }
 base64                      = "0.23"
 chrono                      = { version = "0.4", default-features = false }
 clap                        = { version = "4", features = ["derive", "env"] }
@@ -27,7 +26,7 @@ gtfs-realtime               = "0.2"
 gtfs-structures             = "0.48"
 hmac                        = "0.13"
 icalendar                   = "0.17"
-indexmap                    = "2"
+inventory                   = "0.3"
 leptos                      = { version = "0.8" }
 lettre                      = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1", "tokio1-native-tls"] }
 mail-parser                 = { version = "0.11.3", features = ["encoding_rs"] }
@@ -43,7 +42,7 @@ rand                        = "0.10"
 regex                       = "1"
 reqwest                     = { version = "0.13", features = ["form", "json", "query"] }
 rpassword                   = "7"
-schemars                    = { version = "0.9", features = ["uuid1"] }
+schemars                    = { version = "1.2", features = ["uuid1"] }
 serde                       = { version = "1", features = ["derive"] }
 serde_json                  = "1"
 serde_urlencoded            = "0.7"
@@ -59,7 +58,9 @@ tower-telemetry             = { version = "0.3", features = ["axum", "process-me
 tracing                     = "0.1"
 tracing-opentelemetry       = "0.34"
 tracing-subscriber          = { version = "0.3", features = ["env-filter", "json"] }
+travel-mapper-macros        = { path = "crates/travel-mapper-macros" }
 url                         = "2"
+utoipa-swagger-ui-vendored  = "0.2"
 uuid                        = { version = "1", features = ["v4"] }
 web-push                    = "0.11"
 zip                         = "8.4.0"
@@ -76,7 +77,7 @@ openssl = { version = "0.10", features = ["vendored"] }
 workspace = true
 
 [workspace]
-members = ["crates/map-wasm"]
+members = ["crates/map-wasm", "crates/travel-mapper-macros"]
 
 [workspace.lints.clippy]
 all             = { level = "warn", priority = -1 }

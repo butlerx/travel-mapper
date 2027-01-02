@@ -21,15 +21,14 @@ pub(crate) mod year_in_review;
 
 use super::{AppState, components::ErrorPage};
 use crate::db;
-use aide::axum::ApiRouter;
-use axum::routing::get;
+use axum::{Router, routing::get};
 use axum_extra::extract::CookieJar;
 use leptos::prelude::*;
 use serde::Deserialize;
 
 /// Page and static-asset routes that do not need `OpenAPI` metadata.
-pub(super) fn page_routes() -> ApiRouter<AppState> {
-    ApiRouter::new()
+pub(super) fn page_routes() -> Router<AppState> {
+    Router::new()
         .route("/", get(landing::page))
         .route("/register", get(register::page))
         .route("/login", get(login::page))

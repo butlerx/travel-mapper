@@ -1,22 +1,19 @@
-use super::{ErrorResponse, MultiFormatResponse, StatusResponse, negotiate_format};
+use super::output::{
+    BadRequest, Conflict, Formatted, Internal, NotFound, UpdateError, Web, internal, response_enum,
+};
+use super::{StatusResponse, negotiate_format};
 use crate::{
     db,
     server::{
         AppState,
-        error::AppError,
         extractors::{AuthUser, FormOrJson},
         session::{is_form_request, sha256_hex},
     },
 };
-use aide::transform::TransformOperation;
-use axum::{
-    body::Bytes,
-    extract::State,
-    http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Redirect, Response},
-};
+use axum::{extract::State, http::HeaderMap};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use travel_mapper_macros::api_route;
 use uuid::Uuid;
 
 /// Payload for updating the user's email address.
@@ -26,35 +23,32 @@ pub struct UpdateEmailRequest {
     pub email: String,
 }
 
-/// Update the authenticated user's email address.
+response_enum! {
+    pub(crate) enum EmailError {
+        BadRequest(BadRequest),
+        Conflict(Conflict),
+        Internal(Internal),
+    }
+}
+
+/// Update the account email address.
 ///
-/// Resets email verification status and sends a new verification email
-/// if SMTP is configured.
+/// Changing the address resets its verification status. If SMTP is configured, the
+/// server sends a new verification email.
+#[api_route("/auth/email", post)]
 pub async fn update_handler(
     State(state): State<AppState>,
     auth: AuthUser,
     headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    let parsed = match FormOrJson::<UpdateEmailRequest>::parse(&headers, &body) {
-        Ok(v) => v,
-        Err(err) => {
-            let format = negotiate_format(&headers);
-            return err.into_format_response(format);
-        }
-    };
-
+    FormOrJson(parsed): FormOrJson<UpdateEmailRequest>,
+) -> Result<Web<Formatted<StatusResponse>>, EmailError> {
     let email = parsed.email.trim();
     if email.is_empty() {
         return if is_form_request(&headers) {
-            Redirect::to("/settings?error=Email+address+is+required").into_response()
+            Ok(Web::redirect("/settings?error=Email+address+is+required"))
         } else {
             let format = negotiate_format(&headers);
-            ErrorResponse::into_format_response(
-                "Email address is required",
-                format,
-                StatusCode::BAD_REQUEST,
-            )
+            Err(BadRequest::new("Email address is required", format).into())
         };
     }
 
@@ -67,18 +61,16 @@ pub async fn update_handler(
     {
         if matches!(&err, sqlx::Error::Database(db_err) if db_err.is_unique_violation()) {
             return if is_form_request(&headers) {
-                Redirect::to("/settings?error=Email+address+already+in+use").into_response()
+                Ok(Web::redirect(
+                    "/settings?error=Email+address+already+in+use",
+                ))
             } else {
                 let format = negotiate_format(&headers);
-                ErrorResponse::into_format_response(
-                    "Email address already in use",
-                    format,
-                    StatusCode::CONFLICT,
-                )
+                Err(Conflict::new("Email address already in use", format).into())
             };
         }
         let format = negotiate_format(&headers);
-        return AppError::from(err).into_format_response(format);
+        return Err(internal(err, format).into());
     }
 
     let _ = (db::email_verifications::DeleteByUserId {
@@ -90,36 +82,26 @@ pub async fn update_handler(
     spawn_verification_email(&state, auth.user_id, email);
 
     if is_form_request(&headers) {
-        Redirect::to("/settings?email=updated").into_response()
+        Ok(Web::redirect("/settings?email=updated"))
     } else {
         let format = negotiate_format(&headers);
         let resp = StatusResponse {
             status: "ok".to_owned(),
         };
-        StatusResponse::single_format_response(&resp, format, StatusCode::OK)
+        Ok(Web::Data(Formatted(resp, format)))
     }
 }
 
-/// `OpenAPI` metadata for the update email endpoint.
-pub fn update_handler_docs(op: TransformOperation) -> TransformOperation {
-    op.description("Update the authenticated user's email address.")
-        .input::<FormOrJson<UpdateEmailRequest>>()
-        .response::<200, axum::Json<StatusResponse>>()
-        .response::<400, axum::Json<ErrorResponse>>()
-        .response::<401, axum::Json<ErrorResponse>>()
-        .response::<409, axum::Json<ErrorResponse>>()
-        .response::<500, axum::Json<ErrorResponse>>()
-        .tag("auth")
-}
-
-/// Resend the email verification link to the authenticated user's current email.
+/// Resend the email verification link.
 ///
-/// Deletes any existing tokens and generates a fresh one.
+/// The server replaces existing verification tokens and sends a fresh link to the
+/// current address.
+#[api_route("/auth/resend-verification", post)]
 pub async fn resend_handler(
     State(state): State<AppState>,
     auth: AuthUser,
     headers: HeaderMap,
-) -> Response {
+) -> Result<Web<Formatted<StatusResponse>>, UpdateError> {
     let user = match (db::users::GetById { id: auth.user_id })
         .execute(&state.db)
         .await
@@ -127,41 +109,33 @@ pub async fn resend_handler(
         Ok(Some(u)) => u,
         Ok(None) => {
             return if is_form_request(&headers) {
-                Redirect::to("/settings?error=User+not+found").into_response()
+                Ok(Web::redirect("/settings?error=User+not+found"))
             } else {
                 let format = negotiate_format(&headers);
-                ErrorResponse::into_format_response("User not found", format, StatusCode::NOT_FOUND)
+                Err(NotFound::new("User not found", format).into())
             };
         }
         Err(err) => {
             let format = negotiate_format(&headers);
-            return AppError::from(err).into_format_response(format);
+            return Err(internal(err, format).into());
         }
     };
 
     if user.email.is_empty() {
         return if is_form_request(&headers) {
-            Redirect::to("/settings?error=No+email+address+set").into_response()
+            Ok(Web::redirect("/settings?error=No+email+address+set"))
         } else {
             let format = negotiate_format(&headers);
-            ErrorResponse::into_format_response(
-                "No email address set",
-                format,
-                StatusCode::BAD_REQUEST,
-            )
+            Err(BadRequest::new("No email address set", format).into())
         };
     }
 
     if user.email_verified {
         return if is_form_request(&headers) {
-            Redirect::to("/settings?error=Email+already+verified").into_response()
+            Ok(Web::redirect("/settings?error=Email+already+verified"))
         } else {
             let format = negotiate_format(&headers);
-            ErrorResponse::into_format_response(
-                "Email already verified",
-                format,
-                StatusCode::BAD_REQUEST,
-            )
+            Err(BadRequest::new("Email already verified", format).into())
         };
     }
 
@@ -174,25 +148,14 @@ pub async fn resend_handler(
     spawn_verification_email(&state, auth.user_id, &user.email);
 
     if is_form_request(&headers) {
-        Redirect::to("/settings?email=resent").into_response()
+        Ok(Web::redirect("/settings?email=resent"))
     } else {
         let format = negotiate_format(&headers);
         let resp = StatusResponse {
             status: "ok".to_owned(),
         };
-        StatusResponse::single_format_response(&resp, format, StatusCode::OK)
+        Ok(Web::Data(Formatted(resp, format)))
     }
-}
-
-/// `OpenAPI` metadata for the resend verification email endpoint.
-pub fn resend_handler_docs(op: TransformOperation) -> TransformOperation {
-    op.description("Resend the email verification link.")
-        .response::<200, axum::Json<StatusResponse>>()
-        .response::<400, axum::Json<ErrorResponse>>()
-        .response::<401, axum::Json<ErrorResponse>>()
-        .response::<404, axum::Json<ErrorResponse>>()
-        .response::<500, axum::Json<ErrorResponse>>()
-        .tag("auth")
 }
 
 /// Spawn a background task that creates a verification token and sends the

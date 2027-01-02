@@ -1,16 +1,16 @@
-use super::{ErrorResponse, MultiFormatResponse, multi_format_docs, negotiate_format};
+use super::output::{BadGateway, Internal, List, NotFound, Unavailable, response_enum};
+use super::{MultiFormatResponse, negotiate_format};
 use crate::{
     integrations::transitland::{client::TransitlandClient, feed_discovery},
     server::AppState,
 };
-use aide::transform::TransformOperation;
 use axum::{
     extract::{Path, State},
-    http::{HeaderMap, StatusCode},
-    response::Response,
+    http::HeaderMap,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
+use travel_mapper_macros::api_route;
 
 #[derive(Debug, Clone, Default, Serialize, JsonSchema)]
 pub struct OperatorResponse {
@@ -73,7 +73,20 @@ impl MultiFormatResponse for FeedResponse {
     }
 }
 
-pub async fn list_operators_handler(headers: HeaderMap) -> Response {
+response_enum! {
+    pub(crate) enum FeedError {
+        NotFound(NotFound),
+        Unavailable(Unavailable),
+        Internal(Internal),
+        BadGateway(BadGateway),
+    }
+}
+
+/// List supported rail operators.
+///
+/// Returns rail operators with known GTFS-RT feed availability.
+#[api_route("/rail/operators", get)]
+pub async fn list_operators_handler(headers: HeaderMap) -> List<OperatorResponse> {
     let format = negotiate_format(&headers);
     let operators: Vec<OperatorResponse> = feed_discovery::supported_operators()
         .into_iter()
@@ -83,50 +96,36 @@ pub async fn list_operators_handler(headers: HeaderMap) -> Response {
             country_code: op.country_code().to_owned(),
         })
         .collect();
-    OperatorResponse::into_format_response(&operators, format, StatusCode::OK)
+    List(operators, format)
 }
 
-pub fn list_operators_handler_docs(op: TransformOperation) -> TransformOperation {
-    let op = op
-        .summary("List supported rail operators")
-        .description("Returns all rail operators with known GTFS-RT feed availability.")
-        .tag("rail");
-    multi_format_docs!(op, 200 => OperatorResponse)
-}
-
+/// Discover GTFS-RT feeds for a rail operator.
+///
+/// The server queries Transitland for feeds matching the operator's `onestop_id`.
+#[api_route("/rail/operators/{onestop_id}/feeds", get)]
 pub async fn operator_feeds_handler(
     State(state): State<AppState>,
     Path(onestop_id): Path<String>,
     headers: HeaderMap,
-) -> Response {
+) -> Result<List<FeedResponse>, FeedError> {
     let format = negotiate_format(&headers);
 
     let Some(operator) = feed_discovery::supported_operators()
         .into_iter()
         .find(|op| op.onestop_id() == onestop_id)
     else {
-        return ErrorResponse::into_format_response(
-            format!("unknown operator: {onestop_id}"),
-            format,
-            StatusCode::NOT_FOUND,
-        );
+        return Err(NotFound::new(format!("unknown operator: {onestop_id}"), format).into());
     };
 
     let Some(ref api_key) = state.transitland_api_key else {
-        return ErrorResponse::into_format_response(
-            "Transitland API key not configured",
-            format,
-            StatusCode::SERVICE_UNAVAILABLE,
-        );
+        return Err(Unavailable::new("Transitland API key not configured", format).into());
     };
 
     let client = match TransitlandClient::new(api_key.clone()) {
         Ok(c) => c,
         Err(e) => {
-            return ErrorResponse::into_format_response(
-                format!("failed to create Transitland client: {e}"),
-                format,
-                StatusCode::INTERNAL_SERVER_ERROR,
+            return Err(
+                Internal::new(format!("failed to create Transitland client: {e}"), format).into(),
             );
         }
     };
@@ -147,23 +146,8 @@ pub async fn operator_feeds_handler(
                     realtime_alerts_url: f.urls.realtime_alerts,
                 })
                 .collect();
-            FeedResponse::into_format_response(&feeds, format, StatusCode::OK)
+            Ok(List(feeds, format))
         }
-        Err(e) => ErrorResponse::into_format_response(
-            format!("Transitland API error: {e}"),
-            format,
-            StatusCode::BAD_GATEWAY,
-        ),
+        Err(e) => Err(BadGateway::new(format!("Transitland API error: {e}"), format).into()),
     }
-}
-
-pub fn operator_feeds_handler_docs(op: TransformOperation) -> TransformOperation {
-    let op = op
-        .summary("Discover GTFS-RT feeds for a rail operator")
-        .description("Queries Transitland for available GTFS-RT feeds matching the given operator onestop ID.")
-        .tag("rail");
-    multi_format_docs!(op,
-        200 => FeedResponse,
-        404 | 503 | 502 => ErrorResponse,
-    )
 }

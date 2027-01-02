@@ -1,8 +1,12 @@
-use aide::axum::ApiRouter;
-use axum::{Json, response::IntoResponse, routing::get};
-use serde::Serialize;
-
 use crate::server::{APP_DESCRIPTION, APP_NAME, APP_SHORT_NAME, THEME_COLOR};
+use axum::{Json, Router, body::Bytes, response::IntoResponse, routing::get};
+use serde::Serialize;
+use std::{
+    io::{Cursor, Read},
+    sync::LazyLock,
+};
+use utoipa_swagger_ui_vendored::SWAGGER_UI_VENDORED;
+use zip::ZipArchive;
 
 /// Generate an async handler that serves a static asset with the given
 /// content-type and a one-day public cache header.
@@ -73,6 +77,35 @@ static_handler!(
     serve_wasm_bg,
     include_bytes!("../../../static/wasm/map_wasm_bg.wasm").as_slice(),
     "application/wasm"
+);
+js_handler!(serve_docs_js, include_str!("../../../static/js/docs.js"));
+
+// Only the static distribution is needed. Unpack each asset once on first use.
+fn swagger_asset(name: &str) -> Bytes {
+    let mut archive =
+        ZipArchive::new(Cursor::new(SWAGGER_UI_VENDORED)).expect("vendored Swagger UI archive");
+    let suffix = format!("/dist/{name}");
+    let path = archive
+        .file_names()
+        .find(|file| file.ends_with(&suffix))
+        .expect("asset in the vendored distribution")
+        .to_owned();
+    let mut bytes = Vec::new();
+    archive
+        .by_name(&path)
+        .expect("vendored Swagger UI file")
+        .read_to_end(&mut bytes)
+        .expect("read embedded asset");
+    Bytes::from(bytes)
+}
+
+static SWAGGER_JS: LazyLock<Bytes> = LazyLock::new(|| swagger_asset("swagger-ui-bundle.js"));
+static SWAGGER_CSS: LazyLock<Bytes> = LazyLock::new(|| swagger_asset("swagger-ui.css"));
+js_handler!(serve_swagger_js, SWAGGER_JS.clone());
+static_handler!(
+    serve_swagger_css,
+    SWAGGER_CSS.clone(),
+    "text/css; charset=utf-8"
 );
 js_handler!(serve_js, include_str!("../../../static/js/map.js"));
 js_handler!(
@@ -200,8 +233,11 @@ pub async fn serve_sw() -> impl IntoResponse {
     )
 }
 
-pub fn routes() -> ApiRouter<crate::server::AppState> {
-    ApiRouter::new()
+pub fn routes() -> Router<crate::server::AppState> {
+    Router::new()
+        .route("/docs.js", get(serve_docs_js))
+        .route("/swagger-ui-bundle.js", get(serve_swagger_js))
+        .route("/swagger-ui.css", get(serve_swagger_css))
         .route("/style.css", get(serve_css))
         .route("/wasm/map_wasm.js", get(serve_wasm_js))
         .route("/wasm/map_wasm_bg.wasm", get(serve_wasm_bg))

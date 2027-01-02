@@ -206,8 +206,13 @@ An HTTP service on axum follows [rust-axum.md](rust-axum.md). In short:
 - A dependency that genuinely varies is a generic over its trait (methods
   returning `impl Future + Send`), chosen once in `main` with `run::<S>()`;
   never `Arc<dyn Trait>` and `#[async_trait]`, and never a Cargo feature.
-- Routes are registered with aide and a docs function each; the OpenAPI
-  document is generated from the body types.
+- Add `#[api_route("/path", get)]` above each documented handler. Override
+  the default URL tag with `tag = "name"` in the same attribute. Use a
+  concrete return type implementing `output::Output` to document responses.
+  Extractors document authentication, parameters and request bodies.
+  The handler's first Rustdoc paragraph becomes the OpenAPI summary and
+  the rest becomes the Markdown description. Schemars derives schemas
+  from request and response types, including Rustdoc on their fields.
 - Handlers classify, call one service method, respond, and report one
   outcome; errors map to a `Problem` body (`Problem::response`) in one
   function per error type.

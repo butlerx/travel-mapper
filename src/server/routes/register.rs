@@ -1,25 +1,19 @@
-use super::{
-    AuthResponse, ErrorResponse, MultiFormatResponse, multi_format_docs, negotiate_format,
-};
+use super::output::{Conflict, Forbidden, Formatted, Internal, Web, internal, response_enum};
+use super::{AuthResponse, negotiate_format};
 use crate::{
     auth::hash_password,
     db,
     server::{
         AppState,
-        error::AppError,
-        extractors::FormOrJson,
+        extractors::{FormOrJson, FormOrJsonRejection},
         session::{create_user_session, is_form_request, session_cookie, sha256_hex},
     },
 };
-use aide::transform::TransformOperation;
-use axum::{
-    extract::State,
-    http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Redirect, Response},
-};
+use axum::{extract::State, http::HeaderMap};
 use axum_extra::extract::CookieJar;
 use schemars::JsonSchema;
 use serde::Deserialize;
+use travel_mapper_macros::api_route;
 use uuid::Uuid;
 
 struct RegistrationInput<'a> {
@@ -42,47 +36,52 @@ pub struct RegisterRequest {
     pub last_name: String,
 }
 
+response_enum! {
+    pub(crate) enum RegistrationError {
+        Input(FormOrJsonRejection),
+        Forbidden(Forbidden),
+        Conflict(Conflict),
+        Internal(Internal),
+    }
+}
+
 /// Register a new user account.
 ///
-/// Accepts JSON or form-encoded body. On success, sets a session cookie.
+/// Send JSON or a URL-encoded form. A successful registration sets a session cookie.
+#[api_route("/auth/register", post)]
 pub async fn handler(
     State(state): State<AppState>,
     jar: CookieJar,
     headers: HeaderMap,
-    body: axum::body::Bytes,
-) -> (CookieJar, Response) {
+    body: Result<FormOrJson<RegisterRequest>, FormOrJsonRejection>,
+) -> (
+    CookieJar,
+    Result<Web<Formatted<AuthResponse, 201>>, RegistrationError>,
+) {
+    if let Err(FormOrJsonRejection::Body(err)) = body {
+        return (jar, Err(FormOrJsonRejection::Body(err).into()));
+    }
     if !state.registration_enabled {
         return if is_form_request(&headers) {
             (
                 jar,
-                Redirect::to("/login?error=Registration+is+disabled").into_response(),
+                Ok(Web::redirect("/login?error=Registration+is+disabled")),
             )
         } else {
             let format = negotiate_format(&headers);
             (
                 jar,
-                ErrorResponse::into_format_response(
-                    "Registration is disabled",
-                    format,
-                    StatusCode::FORBIDDEN,
-                ),
+                Err(Forbidden::new("Registration is disabled", format).into()),
             )
         };
     }
 
-    let parsed = match FormOrJson::<RegisterRequest>::parse(&headers, &body) {
-        Ok(b) => b,
-        Err(err) => {
-            return if is_form_request(&headers) {
-                (
-                    jar,
-                    Redirect::to("/register?error=Invalid+form+data").into_response(),
-                )
-            } else {
-                let format = negotiate_format(&headers);
-                (jar, err.into_format_response(format))
-            };
+    let parsed = match body {
+        Ok(FormOrJson(value)) => value,
+        Err(FormOrJsonRejection::Invalid(..)) if is_form_request(&headers) => {
+            return (jar, Ok(Web::redirect("/register?error=Invalid+form+data")));
         }
+        Err(err) => return (jar, Err(err.into())),
     };
 
     let is_form = is_form_request(&headers);
@@ -90,15 +89,14 @@ pub async fn handler(
     let hash = match hash_password(&parsed.password) {
         Ok(hash) => hash,
         Err(err) => {
-            let err = AppError::from(err);
             return if is_form_request(&headers) {
                 (
                     jar,
-                    Redirect::to("/register?error=Registration+failed").into_response(),
+                    Ok(Web::redirect("/register?error=Registration+failed")),
                 )
             } else {
                 let format = negotiate_format(&headers);
-                (jar, err.into_format_response(format))
+                (jar, Err(internal(err, format).into()))
             };
         }
     };
@@ -125,7 +123,10 @@ async fn create_and_authenticate(
     headers: &HeaderMap,
     is_form: bool,
     input: RegistrationInput<'_>,
-) -> (CookieJar, Response) {
+) -> (
+    CookieJar,
+    Result<Web<Formatted<AuthResponse, 201>>, RegistrationError>,
+) {
     match (db::users::Create {
         username: input.username,
         password_hash: input.password_hash,
@@ -141,7 +142,7 @@ async fn create_and_authenticate(
                 Ok((t, _)) => t,
                 Err(err) => {
                     let format = negotiate_format(headers);
-                    return (jar, err.into_format_response(format));
+                    return (jar, Err(internal(err, format).into()));
                 }
             };
 
@@ -191,46 +192,31 @@ async fn create_and_authenticate(
             (
                 updated_jar,
                 if is_form {
-                    Redirect::to("/dashboard").into_response()
+                    Ok(Web::redirect("/dashboard"))
                 } else {
                     let format = negotiate_format(headers);
                     let response = AuthResponse {
                         id,
                         username: input.username.to_owned(),
                     };
-                    AuthResponse::single_format_response(&response, format, StatusCode::CREATED)
+                    Ok(Web::Data(Formatted(response, format)))
                 },
             )
         }
-        Err(sqlx::Error::Database(db_err)) if db_err.is_unique_violation() => {
-            let err = AppError::UsernameExists;
-            (
-                jar,
-                if is_form {
-                    Redirect::to("/register?error=Username+already+exists").into_response()
-                } else {
-                    let format = negotiate_format(headers);
-                    err.into_format_response(format)
-                },
-            )
-        }
+        Err(sqlx::Error::Database(db_err)) if db_err.is_unique_violation() => (
+            jar,
+            if is_form {
+                Ok(Web::redirect("/register?error=Username+already+exists"))
+            } else {
+                let format = negotiate_format(headers);
+                Err(Conflict::new("username already exists", format).into())
+            },
+        ),
         Err(err) => {
-            let err = AppError::from(err);
             let format = negotiate_format(headers);
-            (jar, err.into_format_response(format))
+            (jar, Err(internal(err, format).into()))
         }
     }
-}
-
-/// `OpenAPI` metadata for the register endpoint.
-pub fn handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("Register a new user account. Accepts JSON or form-encoded body.")
-            .input::<FormOrJson<RegisterRequest>>(),
-        201 => AuthResponse,
-        400 | 409 | 500 => ErrorResponse,
-    )
-    .tag("auth")
 }
 
 #[cfg(test)]

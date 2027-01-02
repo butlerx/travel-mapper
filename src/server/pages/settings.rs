@@ -23,10 +23,6 @@ use crate::{
     server::components::{NavBar, Shell},
 };
 use api_keys_section::ApiKeysSection;
-use axum::{
-    http::StatusCode,
-    response::{IntoResponse, Response},
-};
 use calendar_import_section::CalendarImportSection;
 use csv_import_section::CsvImportSection;
 use email_import_section::EmailImportSection;
@@ -78,7 +74,7 @@ pub struct PageData {
 }
 
 /// Render the full settings page with all sections populated from the database.
-pub fn render_page(data: PageData) -> Response {
+pub fn render_page(data: PageData) -> axum::response::Html<String> {
     let html = view! {
         <Settings
             has_tripit=data.has_tripit
@@ -106,7 +102,7 @@ pub fn render_page(data: PageData) -> Response {
             base_url=data.base_url
         />
     };
-    (StatusCode::OK, axum::response::Html(html.to_html())).into_response()
+    axum::response::Html(html.to_html())
 }
 
 #[component]

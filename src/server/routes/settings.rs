@@ -1,18 +1,21 @@
-use super::{ErrorResponse, ResponseFormat, negotiate_format};
+use super::output::{Internal, NotAcceptable, WithPage, response_enum};
+use super::{ResponseFormat, negotiate_format};
 use crate::{
     db,
-    server::{AppState, extractors::AuthUser, pages},
+    server::{
+        AppState,
+        extractors::{AuthUser, BaseUrl},
+        pages,
+    },
 };
-use aide::transform::TransformOperation;
 use axum::{
     Json,
     extract::{Query, State},
-    http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Response},
+    http::HeaderMap,
 };
-use axum_extra::extract::Host;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use travel_mapper_macros::api_route;
 
 /// Read-only account settings state returned by the JSON API.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
@@ -41,21 +44,26 @@ pub struct SyncStatus {
     pub journeys_fetched: i64,
 }
 
+response_enum! {
+    pub(crate) enum SettingsError {
+        NotAcceptable(NotAcceptable),
+        Internal(Internal),
+    }
+}
+
+/// Get account settings.
+///
+/// The JSON response includes profile details, email verification status, the
+/// `TripIt` connection and the latest sync state.
+#[api_route("/settings", get)]
 pub async fn handler(
     State(state): State<AppState>,
-    Host(host): Host,
+    BaseUrl(base_url): BaseUrl,
     auth: AuthUser,
     Query(feedback): Query<pages::settings::SettingsFeedback>,
     headers: HeaderMap,
-) -> Response {
+) -> Result<WithPage<Json<SettingsResponse>>, SettingsError> {
     let format = negotiate_format(&headers);
-
-    let scheme = if host.contains("localhost") || host.contains("127.0.0.1") {
-        "http"
-    } else {
-        "https"
-    };
-    let base_url = format!("{scheme}://{host}");
 
     let has_tripit = db::credentials::Has {
         user_id: auth.user_id,
@@ -109,23 +117,25 @@ pub async fn handler(
         user.map_or_default(|u| (u.email, u.email_verified, u.first_name, u.last_name));
 
     match format {
-        ResponseFormat::Html => pages::settings::render_page(pages::settings::PageData {
-            has_tripit,
-            sync_state,
-            feedback,
-            profile: pages::settings::UserProfileData {
-                email,
-                email_verified,
-                first_name,
-                last_name,
-                vapid_public_key: state.vapid_public_key.clone(),
+        ResponseFormat::Html => Ok(WithPage::Page(pages::settings::render_page(
+            pages::settings::PageData {
+                has_tripit,
+                sync_state,
+                feedback,
+                profile: pages::settings::UserProfileData {
+                    email,
+                    email_verified,
+                    first_name,
+                    last_name,
+                    vapid_public_key: state.vapid_public_key.clone(),
+                },
+                feed_tokens,
+                share_tokens,
+                api_keys,
+                inbound_email_tokens,
+                base_url,
             },
-            feed_tokens,
-            share_tokens,
-            api_keys,
-            inbound_email_tokens,
-            base_url,
-        }),
+        ))),
         ResponseFormat::Json => {
             let response = SettingsResponse {
                 tripit_connected: has_tripit,
@@ -140,26 +150,14 @@ pub async fn handler(
                 first_name,
                 last_name,
             };
-            (StatusCode::OK, Json(response)).into_response()
+            Ok(WithPage::Data(Json(response)))
         }
-        ResponseFormat::Csv => (
-            StatusCode::NOT_ACCEPTABLE,
-            Json(ErrorResponse {
-                error: "CSV format is not supported for settings".to_owned(),
-            }),
+        ResponseFormat::Csv => Err(NotAcceptable::new(
+            "CSV format is not supported for settings",
+            ResponseFormat::Json,
         )
-            .into_response(),
+        .into()),
     }
-}
-
-/// `OpenAPI` metadata for the settings endpoint.
-pub fn handler_docs(op: TransformOperation) -> TransformOperation {
-    op.description("Account settings state for the authenticated user.")
-        .response::<200, Json<SettingsResponse>>()
-        .response::<401, Json<ErrorResponse>>()
-        .response::<406, Json<ErrorResponse>>()
-        .response::<500, Json<ErrorResponse>>()
-        .tag("settings")
 }
 
 #[cfg(test)]

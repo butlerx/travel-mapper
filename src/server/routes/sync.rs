@@ -1,18 +1,18 @@
-use super::{ErrorResponse, MultiFormatResponse, multi_format_docs, negotiate_format};
+use super::output::{Conflict, Formatted, Internal, RateLimited, Web, internal, response_enum};
+use super::{MultiFormatResponse, negotiate_format};
 use crate::{
     db,
     geocode::Geocoder,
-    server::{AppState, error::AppError, extractors::AuthUser},
+    server::{AppState, extractors::AuthUser},
     worker::{SyncOutcome, sync_all},
 };
-use aide::transform::TransformOperation;
 use axum::{
     extract::State,
-    http::{HeaderMap, StatusCode, header},
-    response::{IntoResponse, Redirect, Response},
+    http::{HeaderMap, header},
 };
 use schemars::JsonSchema;
 use serde::Serialize;
+use travel_mapper_macros::api_route;
 
 /// Minimum interval between user-triggered syncs (15 minutes).
 const SYNC_COOLDOWN_SECS: i64 = 15 * 60;
@@ -78,11 +78,31 @@ fn is_form_request(headers: &HeaderMap) -> bool {
         .is_some_and(|ct| ct.starts_with("application/x-www-form-urlencoded"))
 }
 
+response_enum! {
+    pub(crate) enum SyncResult {
+        Completed(Formatted<SyncResponse>),
+        Queued(Formatted<SyncQueuedResponse, 202>),
+    }
+}
+
+response_enum! {
+    pub(crate) enum SyncError {
+        Conflict(Conflict),
+        RateLimited(RateLimited),
+        Internal(Internal),
+    }
+}
+
+/// Start a `TripIt` sync.
+///
+/// A `202` response includes the queued job ID. A `200` response includes the counts
+/// and duration of a completed sync.
+#[api_route("/sync", post)]
 pub async fn handler(
     State(state): State<AppState>,
     auth: AuthUser,
     headers: HeaderMap,
-) -> Response {
+) -> Result<Web<SyncResult>, SyncError> {
     let is_form = is_form_request(&headers);
 
     let format = negotiate_format(&headers);
@@ -93,9 +113,11 @@ pub async fn handler(
         return match result {
             Ok(r) => {
                 let response = SyncResponse::from(r);
-                SyncResponse::single_format_response(&response, format, StatusCode::OK)
+                Ok(Web::Data(SyncResult::Completed(Formatted(
+                    response, format,
+                ))))
             }
-            Err(err) => AppError::from(err).into_format_response(format),
+            Err(err) => Err(internal(err, format).into()),
         };
     }
 
@@ -116,20 +138,21 @@ pub async fn handler(
                 .await;
                 if matches!(too_soon, Ok(1)) {
                     return if is_form {
-                        Redirect::to("/dashboard?error=Please+wait+before+syncing+again")
-                            .into_response()
+                        Ok(Web::redirect(
+                            "/dashboard?error=Please+wait+before+syncing+again",
+                        ))
                     } else {
-                        AppError::TooManyRequests(
-                            "sync cooldown active — please wait 15 minutes between syncs"
-                                .to_string(),
+                        Err(RateLimited::new(
+                            "sync cooldown active — please wait 15 minutes between syncs",
+                            format,
                         )
-                        .into_format_response(format)
+                        .into())
                     };
                 }
             }
         }
         Err(err) => {
-            return AppError::from(err).into_format_response(format);
+            return Err(internal(err, format).into());
         }
     }
 
@@ -141,14 +164,14 @@ pub async fn handler(
     {
         Ok(true) => {
             return if is_form {
-                Redirect::to("/dashboard?error=Sync+already+queued").into_response()
+                Ok(Web::redirect("/dashboard?error=Sync+already+queued"))
             } else {
-                AppError::Conflict("sync already queued or running").into_format_response(format)
+                Err(Conflict::new("sync already queued or running", format).into())
             };
         }
         Ok(false) => {}
         Err(err) => {
-            return AppError::from(err).into_format_response(format);
+            return Err(internal(err, format).into());
         }
     }
 
@@ -161,28 +184,17 @@ pub async fn handler(
         Ok(job_id) => {
             tracing::info!(user_id = auth.user_id, job_id, "sync job enqueued");
             if is_form {
-                Redirect::to("/dashboard").into_response()
+                Ok(Web::redirect("/dashboard"))
             } else {
                 let response = SyncQueuedResponse {
                     status: "sync queued".to_string(),
                     job_id,
                 };
-                SyncQueuedResponse::single_format_response(&response, format, StatusCode::ACCEPTED)
+                Ok(Web::Data(SyncResult::Queued(Formatted(response, format))))
             }
         }
-        Err(err) => AppError::from(err).into_format_response(format),
+        Err(err) => Err(internal(err, format).into()),
     }
-}
-
-/// `OpenAPI` metadata for the sync endpoint.
-pub fn handler_docs(op: TransformOperation) -> TransformOperation {
-    multi_format_docs!(
-        op.description("Trigger a TripIt sync for the authenticated user."),
-        200 => SyncResponse,
-        202 => SyncQueuedResponse,
-        401 | 409 | 429 | 500 => ErrorResponse,
-    )
-    .tag("sync")
 }
 
 #[cfg(test)]
