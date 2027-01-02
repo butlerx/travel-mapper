@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.4](https://github.com/butlerx/travel-mapper/compare/v0.1.3...v0.1.4) (2027-01-02)
+
+
+### Bug Fixes
+
+* **maps:** serve the basemap and map libraries from the app ([f4ef0a0](https://github.com/butlerx/travel-mapper/commit/f4ef0a004c7773607b737d33e3f493fc9fef9d8d))
+* stop syncs and imports from losing journey data ([8c88a7f](https://github.com/butlerx/travel-mapper/commit/8c88a7fe6f1a9a32b2ece8ce1bee42e78d1934e5))
+
+
+### Code Improvements
+
+* **api:** replace aide with typed Axum routes and OpenAPI generation ([8424666](https://github.com/butlerx/travel-mapper/commit/8424666e2aefeeae65baa793a49523c0609a2460))
+* **errors:** use transparent wrappers and specific request errors ([e6dcb8e](https://github.com/butlerx/travel-mapper/commit/e6dcb8ec7c731b6deda862e90f311bf3bbcdedc4))
+
 ## [0.1.3](https://github.com/butlerx/travel-mapper/compare/v0.1.2...v0.1.3) (2026-11-27)
 
 
