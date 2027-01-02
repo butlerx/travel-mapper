@@ -13,6 +13,9 @@ async fn fetch_trip_objects(
     trip_id: &str,
 ) -> Result<Vec<Hop>, FetchError> {
     let data = api.get_trip_objects(trip_id).await?;
+    if data.as_object().is_none_or(|o| o.contains_key("Error")) {
+        return Err(FetchError::Unexpected("trip details report an error"));
+    }
 
     let mut hops = Vec::new();
 
@@ -31,39 +34,49 @@ async fn fetch_trip_objects(
     Ok(geocoder.resolve_trip_coords(hops).await)
 }
 
+const PAGE_SIZE: u64 = 25;
+/// Far more pages than any account has; stops a listing that never ends.
+const MAX_PAGES: u64 = 1_000;
+
+/// The entries of one listing page. An error reply must not pass for an
+/// account with no trips, because missing trips are removed.
+fn page_entries(page: &Value) -> Result<Vec<Value>, FetchError> {
+    let fields = page
+        .as_object()
+        .ok_or(FetchError::Unexpected("trip listing is not an object"))?;
+    if fields.contains_key("Error") {
+        return Err(FetchError::Unexpected("trip listing reports an error"));
+    }
+    let entries = ensure_list(&page["Trip"]);
+    if entries.iter().any(|trip| parse_trip_id(trip).is_none()) {
+        return Err(FetchError::Unexpected("a listed trip has no id"));
+    }
+    Ok(entries.into_iter().cloned().collect())
+}
+
+fn max_page(page: &Value) -> Option<u64> {
+    match page.get("max_page")? {
+        Value::String(s) => s.parse().ok(),
+        other => other.as_u64(),
+    }
+}
+
 async fn fetch_paginated(api: &dyn TripItApi, past: bool) -> Result<Vec<Value>, FetchError> {
     let mut trips = Vec::new();
-    let mut page = 1u64;
-    let page_size = 25u64;
+    for page in 1..=MAX_PAGES {
+        let data = api.list_trips(past, page, PAGE_SIZE).await?;
+        let batch = page_entries(&data)?;
+        let max_page = max_page(&data);
+        let page_is_full = u64::try_from(batch.len()).is_ok_and(|len| len >= PAGE_SIZE);
+        tracing::info!(page, max_page, batch_len = batch.len(), "fetched trip page");
+        trips.extend(batch);
 
-    loop {
-        let data = api.list_trips(past, page, page_size).await?;
-
-        let batch = ensure_list(&data["Trip"]);
-        let batch_len = batch.len();
-        trips.extend(batch.into_iter().cloned());
-
-        let max_page = data
-            .get("max_page")
-            .and_then(|v| v.as_str().or_else(|| v.as_u64().map(|_| "")))
-            .and_then(|s| {
-                if s.is_empty() {
-                    data.get("max_page").and_then(serde_json::Value::as_u64)
-                } else {
-                    s.parse().ok()
-                }
-            })
-            .unwrap_or(1);
-
-        tracing::info!(page, max_page, batch_len, "fetched trip page");
-
-        if page >= max_page {
-            break;
+        // Without a page count, a full page means there may be another.
+        if !max_page.map_or(page_is_full, |last| page < last) {
+            return Ok(trips);
         }
-        page += 1;
     }
-
-    Ok(trips)
+    Err(FetchError::Unexpected("trip listing does not end"))
 }
 
 /// A single `TripIt` trip with its resolved hops.
@@ -80,76 +93,82 @@ pub struct Trip {
 fn parse_trip_id(trip: &Value) -> Option<String> {
     trip.get("id").and_then(|v| {
         v.as_str()
+            .filter(|s| !s.is_empty())
             .map(std::string::ToString::to_string)
             .or_else(|| v.as_u64().map(|n| n.to_string()))
     })
 }
 
-/// Fetch all trips from `TripIt`, returning each trip with its resolved hops.
+/// Everything one pass over the user's `TripIt` account returned.
+#[derive(Debug, Default)]
+pub struct FetchedTrips {
+    /// Trips that were read in full and have at least one journey.
+    pub trips: Vec<Trip>,
+    /// Ids of trips that are listed but could not be read.
+    pub failed: Vec<String>,
+    /// How many trips `TripIt` listed, including empty and failed ones.
+    pub listed: usize,
+}
+
+impl FetchedTrips {
+    /// Whether a journey that is absent here is really gone from `TripIt`. A
+    /// failed trip, or an account that suddenly lists nothing, proves nothing.
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.failed.is_empty() && self.listed > 0
+    }
+}
+
+/// Fetch all trips from `TripIt`, past and upcoming, with their journeys.
 ///
-/// Trips are fetched in paginated listings (past + upcoming), deduplicated by
-/// ID, then each trip's objects are fetched individually. Per-trip fetch errors
-/// are logged and the trip is skipped — they do not fail the entire sync.
+/// A trip that cannot be read does not fail the sync; it is reported in
+/// [`FetchedTrips::failed`].
 ///
 /// # Errors
 ///
-/// Returns `FetchError` if paginated trip listing fails. Individual trip-object
-/// fetch failures are non-fatal (logged and skipped).
+/// Returns `FetchError` if the trip listing fails or is not a listing.
 pub async fn fetch_trips(
     api: &dyn TripItApi,
     geocoder: &crate::geocode::Geocoder,
-) -> Result<Vec<Trip>, FetchError> {
-    let mut all_trips = Vec::new();
-
-    tracing::info!(past = true, "fetching trips");
-    all_trips.extend(fetch_paginated(api, true).await?);
-
-    tracing::info!(past = false, "fetching trips");
+) -> Result<FetchedTrips, FetchError> {
+    let mut all_trips = fetch_paginated(api, true).await?;
     all_trips.extend(fetch_paginated(api, false).await?);
 
     let mut seen = std::collections::HashSet::new();
-    let unique_trips: Vec<&Value> = all_trips
+    let unique_trips: Vec<(String, &Value)> = all_trips
         .iter()
-        .filter(|trip| {
-            let tid = parse_trip_id(trip).unwrap_or_default();
-            !tid.is_empty() && seen.insert(tid)
-        })
+        .filter_map(|trip| Some((parse_trip_id(trip)?, trip)))
+        .filter(|(id, _)| seen.insert(id.clone()))
         .collect();
 
-    tracing::info!(unique_trips = unique_trips.len(), "fetching hops");
-
-    let mut result = Vec::new();
     let total = unique_trips.len();
-
-    for (i, trip) in unique_trips.iter().enumerate() {
-        let trip_id = parse_trip_id(trip).unwrap_or_default();
-        let trip_name = trip
+    let mut fetched = FetchedTrips {
+        listed: total,
+        ..FetchedTrips::default()
+    };
+    for (i, (id, trip)) in unique_trips.into_iter().enumerate() {
+        let display_name = trip
             .get("display_name")
-            .and_then(|v| v.as_str())
-            .unwrap_or(&format!("Unknown Trip {trip_id}"))
-            .trim()
-            .to_string();
+            .and_then(Value::as_str)
+            .map_or_else(|| format!("Unknown Trip {id}"), |s| s.trim().to_string());
+        tracing::info!(progress = i + 1, total, trip_id = id, "processing trip");
 
-        tracing::info!(progress = i + 1, total, trip_name, "processing trip");
-
-        match fetch_trip_objects(api, geocoder, &trip_id).await {
-            Ok(hops) => {
-                if hops.is_empty() {
-                    tracing::debug!(trip_id, trip_name, "skipping trip with 0 hops");
-                } else {
-                    tracing::debug!(count = hops.len(), "found hops");
-                    result.push(Trip {
-                        id: trip_id,
-                        display_name: trip_name,
-                        hops,
-                    });
-                }
+        match fetch_trip_objects(api, geocoder, &id).await {
+            Ok(hops) if hops.is_empty() => {
+                tracing::debug!(trip_id = id, "skipping trip with no journeys");
             }
-            Err(e) => tracing::warn!(trip_id, error = %e, "trip fetch failed"),
+            Ok(hops) => fetched.trips.push(Trip {
+                id,
+                display_name,
+                hops,
+            }),
+            Err(err) => {
+                tracing::warn!(trip_id = id, error = %err, "trip fetch failed");
+                fetched.failed.push(id);
+            }
         }
     }
-
-    Ok(result)
+    Ok(fetched)
 }
 
 #[cfg(test)]
@@ -224,7 +243,9 @@ mod tests {
         let api = MockApi;
         let geocoder = Geocoder::default();
 
-        let trips = fetch_trips(&api, &geocoder).await.unwrap();
+        let fetched = fetch_trips(&api, &geocoder).await.unwrap();
+        assert!(fetched.is_complete());
+        let trips = fetched.trips;
 
         assert_eq!(trips.len(), 2, "should exclude the trip with 0 hops");
         assert_eq!(trips[0].id, "1");
@@ -233,5 +254,95 @@ mod tests {
         assert_eq!(trips[1].id, "3");
         assert_eq!(trips[1].display_name, "Another Trip With Hops");
         assert_ne!(trips[1].hops.len(), 0);
+    }
+
+    /// Serves listing pages in order and fails the trips in `broken`.
+    struct PagedApi {
+        pages: Vec<Value>,
+        broken: Vec<&'static str>,
+    }
+
+    #[async_trait::async_trait]
+    impl TripItApi for PagedApi {
+        async fn list_trips(
+            &self,
+            past: bool,
+            page: u64,
+            _page_size: u64,
+        ) -> Result<Value, FetchError> {
+            let index = usize::try_from(page - 1).unwrap();
+            Ok(if past {
+                self.pages.get(index).cloned().unwrap_or(json!({}))
+            } else {
+                json!({})
+            })
+        }
+
+        async fn get_trip_objects(&self, trip_id: &str) -> Result<Value, FetchError> {
+            if self.broken.contains(&trip_id) {
+                return Ok(json!({"Error": {"code": "500"}}));
+            }
+            Ok(json!({"AirObject": {"Segment": {
+                "start_airport_code": "DUB",
+                "end_airport_code": "LHR",
+                "StartDateTime": {"date": "2024-06-01"},
+                "EndDateTime": {"date": "2024-06-01"},
+            }}}))
+        }
+
+        async fn replace_object(
+            &self,
+            _object_type: &str,
+            _object_id: &str,
+            _payload: &Value,
+        ) -> Result<Value, FetchError> {
+            Ok(json!({}))
+        }
+    }
+
+    fn listing(ids: std::ops::Range<u32>) -> Value {
+        json!({"Trip": ids.map(|id| json!({"id": id.to_string()})).collect::<Vec<_>>()})
+    }
+
+    async fn fetch(
+        pages: Vec<Value>,
+        broken: Vec<&'static str>,
+    ) -> Result<FetchedTrips, FetchError> {
+        fetch_trips(&PagedApi { pages, broken }, &Geocoder::default()).await
+    }
+
+    #[tokio::test]
+    async fn a_trip_that_fails_is_reported_and_makes_the_fetch_incomplete() {
+        let fetched = fetch(vec![listing(1..4)], vec!["2"]).await.unwrap();
+        assert_eq!(fetched.trips.len(), 2);
+        assert_eq!(fetched.failed, vec!["2"]);
+        assert!(!fetched.is_complete());
+    }
+
+    #[tokio::test]
+    async fn an_empty_account_is_not_a_complete_fetch() {
+        assert!(!fetch(vec![], vec![]).await.unwrap().is_complete());
+    }
+
+    #[tokio::test]
+    async fn paging_continues_when_the_page_count_is_missing() {
+        let fetched = fetch(vec![listing(0..25), listing(25..30)], vec![])
+            .await
+            .unwrap();
+        assert_eq!(fetched.trips.len(), 30);
+    }
+
+    #[tokio::test]
+    async fn an_error_in_place_of_a_listing_fails_the_fetch() {
+        for page in [
+            json!({"Error": {}}),
+            json!([]),
+            json!({"Trip": {"name": "x"}}),
+        ] {
+            assert!(matches!(
+                fetch(vec![page], vec![]).await,
+                Err(FetchError::Unexpected(_))
+            ));
+        }
     }
 }

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT hop_id FROM tripit_hops WHERE user_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "hop_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tripit_hops",
+            "name": "hop_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e0c781ec67935e37b744bbc3cac48a51f9327d45016dab543785e3d3c1f14eaf"
+}

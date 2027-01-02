@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT h.user_trip_id as \"user_trip_id?: i64\", t.tripit_id as \"tripit_id?: String\"\n               FROM hops h LEFT JOIN trips t ON t.id = h.user_trip_id\n               WHERE h.id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "user_trip_id?: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "hops",
+            "name": "user_trip_id"
+          }
+        }
+      },
+      {
+        "name": "tripit_id?: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "trips",
+            "name": "tripit_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "c197a102a29f3c7dcee559a30f0d29c015638999e13792dd70fcb281871b4331"
+}

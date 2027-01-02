@@ -8,6 +8,10 @@ pub struct Row {
     pub sync_status: String,
     pub trips_fetched: i64,
     pub hops_fetched: i64,
+    /// Trips the last sync could not read.
+    pub trips_failed: i64,
+    /// Journeys the last sync moved to the trash.
+    pub hops_removed: i64,
 }
 
 /// Fetch the sync state for a user (fails if no row exists).
@@ -27,7 +31,9 @@ impl Get {
                    last_modified_since,
                    sync_status,
                    trips_fetched,
-                   hops_fetched
+                   hops_fetched,
+                   trips_failed,
+                   hops_removed
                FROM sync_state
                WHERE user_id = ?",
             self.user_id,
@@ -55,13 +61,17 @@ impl Update<'_> {
                    last_modified_since = ?,
                    sync_status = ?,
                    trips_fetched = ?,
-                   hops_fetched = ?
+                   hops_fetched = ?,
+                   trips_failed = ?,
+                   hops_removed = ?
                WHERE user_id = ?",
             self.state.last_sync_at,
             self.state.last_modified_since,
             self.state.sync_status,
             self.state.trips_fetched,
             self.state.hops_fetched,
+            self.state.trips_failed,
+            self.state.hops_removed,
             self.user_id,
         )
         .execute(pool)
@@ -148,6 +158,8 @@ mod tests {
             sync_status: "running".to_string(),
             trips_fetched: 10,
             hops_fetched: 42,
+            trips_failed: 1,
+            hops_removed: 2,
         };
 
         Update {

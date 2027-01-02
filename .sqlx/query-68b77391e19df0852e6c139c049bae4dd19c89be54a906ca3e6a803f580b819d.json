@@ -1,0 +1,146 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT travel_type, origin_name, origin_lat, origin_lng, origin_country,\n                      dest_name, dest_lat, dest_lng, dest_country, start_date, end_date\n               FROM hops WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "travel_type",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "hops",
+            "name": "travel_type"
+          }
+        }
+      },
+      {
+        "name": "origin_name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "hops",
+            "name": "origin_name"
+          }
+        }
+      },
+      {
+        "name": "origin_lat",
+        "ordinal": 2,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "hops",
+            "name": "origin_lat"
+          }
+        }
+      },
+      {
+        "name": "origin_lng",
+        "ordinal": 3,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "hops",
+            "name": "origin_lng"
+          }
+        }
+      },
+      {
+        "name": "origin_country",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "hops",
+            "name": "origin_country"
+          }
+        }
+      },
+      {
+        "name": "dest_name",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "hops",
+            "name": "dest_name"
+          }
+        }
+      },
+      {
+        "name": "dest_lat",
+        "ordinal": 6,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "hops",
+            "name": "dest_lat"
+          }
+        }
+      },
+      {
+        "name": "dest_lng",
+        "ordinal": 7,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "hops",
+            "name": "dest_lng"
+          }
+        }
+      },
+      {
+        "name": "dest_country",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "hops",
+            "name": "dest_country"
+          }
+        }
+      },
+      {
+        "name": "start_date",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "hops",
+            "name": "start_date"
+          }
+        }
+      },
+      {
+        "name": "end_date",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "hops",
+            "name": "end_date"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "68b77391e19df0852e6c139c049bae4dd19c89be54a906ca3e6a803f580b819d"
+}

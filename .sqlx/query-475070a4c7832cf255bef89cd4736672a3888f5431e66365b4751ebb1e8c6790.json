@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT t.hop_id as \"hop_id!: i64\", t.tripit_trip_id, t.values_json, h.deleted_by\n               FROM tripit_hops t JOIN hops h ON h.id = t.hop_id\n               WHERE t.user_id = ? AND t.segment_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "hop_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tripit_hops",
+            "name": "hop_id"
+          }
+        }
+      },
+      {
+        "name": "tripit_trip_id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tripit_hops",
+            "name": "tripit_trip_id"
+          }
+        }
+      },
+      {
+        "name": "values_json",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tripit_hops",
+            "name": "values_json"
+          }
+        }
+      },
+      {
+        "name": "deleted_by",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "hops",
+            "name": "deleted_by"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "475070a4c7832cf255bef89cd4736672a3888f5431e66365b4751ebb1e8c6790"
+}

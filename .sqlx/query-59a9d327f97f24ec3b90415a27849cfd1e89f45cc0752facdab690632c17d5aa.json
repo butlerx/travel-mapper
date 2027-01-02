@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT h.id as \"id!: i64\",\n                      t.tripit_trip_id as \"tripit_trip_id?: String\",\n                      t.values_json as \"values_json?: String\"\n               FROM hops h\n               LEFT JOIN tripit_hops t ON t.hop_id = h.id\n               WHERE h.user_id = ? AND h.trip_id = ? AND t.segment_id IS NULL\n               ORDER BY h.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "hops",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "tripit_trip_id?: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tripit_hops",
+            "name": "tripit_trip_id"
+          }
+        }
+      },
+      {
+        "name": "values_json?: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tripit_hops",
+            "name": "values_json"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "59a9d327f97f24ec3b90415a27849cfd1e89f45cc0752facdab690632c17d5aa"
+}

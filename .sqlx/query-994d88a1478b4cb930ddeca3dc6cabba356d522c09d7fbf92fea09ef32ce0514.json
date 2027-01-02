@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO boat_details (\n           hop_id,\n           ship_name,\n           cabin_type,\n           cabin_number,\n           confirmation_num,\n           booking_site,\n           notes\n       ) VALUES (?, ?, ?, ?, ?, ?, ?)\n       ON CONFLICT(hop_id) DO UPDATE SET\n           ship_name = excluded.ship_name,\n           cabin_type = excluded.cabin_type,\n           cabin_number = excluded.cabin_number,\n           confirmation_num = excluded.confirmation_num,\n           booking_site = excluded.booking_site,\n           notes = excluded.notes",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "994d88a1478b4cb930ddeca3dc6cabba356d522c09d7fbf92fea09ef32ce0514"
+}

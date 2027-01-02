@@ -151,6 +151,7 @@ pub(crate) async fn create_journeys(
             cost_currency: None,
             loyalty_program: None,
             miles_earned: None,
+            on_match: db::hops::OnMatch::KeepExisting,
         }
         .execute(pool)
         .await?;

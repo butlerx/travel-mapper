@@ -1209,6 +1209,7 @@ pub async fn create_handler(
         cost_currency: req.cost_currency,
         loyalty_program: req.loyalty_program.as_deref(),
         miles_earned,
+        on_match: db::hops::OnMatch::Overwrite,
     })
     .execute(&state.db)
     .await;

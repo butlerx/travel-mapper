@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE trips\n              SET name = CASE WHEN name = tripit_name THEN ? ELSE name END,\n                  tripit_name = ?\n              WHERE user_id = ? AND tripit_id = ? AND tripit_name IS NOT ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "9629b9ff596b69f8ddf1701d7393a387a8a2a5e432c716e4ce284e76aeccb494"
+}

@@ -8,33 +8,47 @@ mod create;
 mod create_from_csv;
 mod create_manual;
 mod delete_for_trip;
-mod delete_stale;
 mod exists_in_trip;
 mod get_all;
 mod get_all_for_stats;
 mod get_by_id;
 mod get_for_trip;
 mod get_unassigned;
-mod replace_for_trip;
+/// Finding the journey an imported one refers to, and combining the two.
+mod matching;
 /// Search hops with optional filters across all travel types and detail tables.
 mod search;
+/// Bringing a `TripIt` trip up to date without undoing the user's edits.
+mod sync_tripit;
+/// Journeys that were removed but can still be brought back.
+mod trash;
+/// The values `TripIt` sent for a journey, and how edits win over them.
+mod tripit_values;
 /// Update an existing hop's core fields and type-specific details by ID.
 mod update_by_id;
 
 pub use create::Create;
-pub use create_from_csv::CreateFromCsv;
+pub use create_from_csv::{CreateFromCsv, CsvImport, SkippedRow};
 pub use create_manual::CreateManual;
 pub use delete_for_trip::DeleteForTrip;
-pub use delete_stale::DeleteStaleTripItTrips;
 pub use exists_in_trip::ExistsInTrip;
 pub use get_all::GetAll;
 pub use get_all_for_stats::{GetAllForStats, StatsRow};
 pub use get_by_id::{DetailRow, FullFlightDetail, GetById};
 pub use get_for_trip::GetForTrip;
 pub use get_unassigned::GetUnassigned;
-pub use replace_for_trip::ReplaceForTrip;
+pub use matching::OnMatch;
 pub use search::Search;
+pub use sync_tripit::SyncTripItTrip;
+pub use trash::{
+    GetTrash, PurgeTrash, RestoreFromTrash, TRASH_DAYS, Trash, TrashMissingTripItHops, TrashedRow,
+};
+pub use tripit_values::{
+    FieldDifference, GetTripItDifferences, Place, RestoreTripItValues, TripItValues,
+};
 pub use update_by_id::UpdateById;
+
+use serde::{Deserialize, Serialize};
 
 /// Type-specific detail payload for manually-created hops.
 #[derive(Debug, Clone)]
@@ -50,7 +64,8 @@ pub enum ManualDetail {
 // ---------------------------------------------------------------------------
 
 /// The type of travel for a hop.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum TravelType {
     Air,
     Rail,
@@ -83,7 +98,8 @@ impl TravelType {
 }
 
 /// Flight-specific metadata for an air hop.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FlightDetail {
     pub airline: String,
     pub flight_number: String,
@@ -94,7 +110,8 @@ pub struct FlightDetail {
 }
 
 /// Rail-specific metadata for a train hop.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct RailDetail {
     pub carrier: String,
     pub train_number: String,
@@ -107,7 +124,8 @@ pub struct RailDetail {
 }
 
 /// Boat-specific metadata for a sea hop.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BoatDetail {
     pub ship_name: String,
     pub cabin_type: String,
@@ -118,7 +136,8 @@ pub struct BoatDetail {
 }
 
 /// Ground-transport metadata for a car, bus, or shuttle hop.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TransportDetail {
     pub carrier_name: String,
     pub vehicle_description: String,
@@ -292,7 +311,7 @@ pub(super) async fn insert_flight_detail(
     detail: &FlightDetail,
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
-        r"INSERT OR REPLACE INTO flight_details (
+        r"INSERT INTO flight_details (
            hop_id,
            airline,
            flight_number,
@@ -300,7 +319,14 @@ pub(super) async fn insert_flight_detail(
            cabin_class,
            seat,
            pnr
-       ) VALUES (?, ?, ?, ?, ?, ?, ?)",
+       ) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(hop_id) DO UPDATE SET
+           airline = excluded.airline,
+           flight_number = excluded.flight_number,
+           aircraft_type = excluded.aircraft_type,
+           cabin_class = excluded.cabin_class,
+           seat = excluded.seat,
+           pnr = excluded.pnr",
         hop_id,
         detail.airline,
         detail.flight_number,
@@ -321,7 +347,7 @@ pub(super) async fn upsert_full_flight_detail(
 ) -> Result<(), sqlx::Error> {
     let canceled = i32::from(detail.canceled);
     sqlx::query!(
-        r"INSERT OR REPLACE INTO flight_details (
+        r"INSERT INTO flight_details (
            hop_id, airline, flight_number, dep_terminal, dep_gate,
            arr_terminal, arr_gate, canceled, diverted_to,
            gate_dep_scheduled, gate_dep_actual,
@@ -330,7 +356,32 @@ pub(super) async fn upsert_full_flight_detail(
            gate_arr_scheduled, gate_arr_actual,
            aircraft_type, tail_number, pnr, seat,
            seat_type, cabin_class, flight_reason, notes
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(hop_id) DO UPDATE SET
+           airline = excluded.airline,
+           flight_number = excluded.flight_number,
+           dep_terminal = excluded.dep_terminal,
+           dep_gate = excluded.dep_gate,
+           arr_terminal = excluded.arr_terminal,
+           arr_gate = excluded.arr_gate,
+           canceled = excluded.canceled,
+           diverted_to = excluded.diverted_to,
+           gate_dep_scheduled = excluded.gate_dep_scheduled,
+           gate_dep_actual = excluded.gate_dep_actual,
+           takeoff_scheduled = excluded.takeoff_scheduled,
+           takeoff_actual = excluded.takeoff_actual,
+           landing_scheduled = excluded.landing_scheduled,
+           landing_actual = excluded.landing_actual,
+           gate_arr_scheduled = excluded.gate_arr_scheduled,
+           gate_arr_actual = excluded.gate_arr_actual,
+           aircraft_type = excluded.aircraft_type,
+           tail_number = excluded.tail_number,
+           pnr = excluded.pnr,
+           seat = excluded.seat,
+           seat_type = excluded.seat_type,
+           cabin_class = excluded.cabin_class,
+           flight_reason = excluded.flight_reason,
+           notes = excluded.notes",
         hop_id,
         detail.airline,
         detail.flight_number,
@@ -368,7 +419,7 @@ pub(super) async fn insert_rail_detail(
     detail: &RailDetail,
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
-        r"INSERT OR REPLACE INTO rail_details (
+        r"INSERT INTO rail_details (
            hop_id,
            carrier,
            train_number,
@@ -378,7 +429,16 @@ pub(super) async fn insert_rail_detail(
            confirmation_num,
            booking_site,
            notes
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(hop_id) DO UPDATE SET
+           carrier = excluded.carrier,
+           train_number = excluded.train_number,
+           service_class = excluded.service_class,
+           coach_number = excluded.coach_number,
+           seats = excluded.seats,
+           confirmation_num = excluded.confirmation_num,
+           booking_site = excluded.booking_site,
+           notes = excluded.notes",
         hop_id,
         detail.carrier,
         detail.train_number,
@@ -400,7 +460,7 @@ pub(super) async fn insert_boat_detail(
     detail: &BoatDetail,
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
-        r"INSERT OR REPLACE INTO boat_details (
+        r"INSERT INTO boat_details (
            hop_id,
            ship_name,
            cabin_type,
@@ -408,7 +468,14 @@ pub(super) async fn insert_boat_detail(
            confirmation_num,
            booking_site,
            notes
-       ) VALUES (?, ?, ?, ?, ?, ?, ?)",
+       ) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(hop_id) DO UPDATE SET
+           ship_name = excluded.ship_name,
+           cabin_type = excluded.cabin_type,
+           cabin_number = excluded.cabin_number,
+           confirmation_num = excluded.confirmation_num,
+           booking_site = excluded.booking_site,
+           notes = excluded.notes",
         hop_id,
         detail.ship_name,
         detail.cabin_type,
@@ -428,13 +495,18 @@ pub(super) async fn insert_transport_detail(
     detail: &TransportDetail,
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
-        r"INSERT OR REPLACE INTO transport_details (
+        r"INSERT INTO transport_details (
            hop_id,
            carrier_name,
            vehicle_description,
            confirmation_num,
            notes
-       ) VALUES (?, ?, ?, ?, ?)",
+       ) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(hop_id) DO UPDATE SET
+           carrier_name = excluded.carrier_name,
+           vehicle_description = excluded.vehicle_description,
+           confirmation_num = excluded.confirmation_num,
+           notes = excluded.notes",
         hop_id,
         detail.carrier_name,
         detail.vehicle_description,
@@ -447,7 +519,7 @@ pub(super) async fn insert_transport_detail(
 }
 
 #[cfg(test)]
-pub(super) fn sample_hop(
+pub(crate) fn sample_hop(
     travel_type: TravelType,
     origin: &str,
     dest: &str,

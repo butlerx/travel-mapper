@@ -21,8 +21,8 @@ pub struct Row {
 }
 
 impl Row {
-    /// A "no-data" sentinel row (see `write_no_data_sentinel` in the worker):
-    /// every meaningful field is empty. We must not treat the step from a
+    /// A row that only records a lookup that found nothing (see
+    /// [`ScheduleCheck`]): every meaningful field is empty. We must not treat the step from a
     /// sentinel to real data as a notify-worthy transition.
     fn is_sentinel(&self) -> bool {
         self.status.is_empty()
@@ -149,7 +149,8 @@ impl StatusSnapshot<'_> {
     }
 }
 
-/// Insert or update status enrichment data.
+/// Store the status a provider returned. A gate, platform or registration the
+/// provider has stopped sending keeps its last known value.
 pub struct Upsert<'a> {
     pub hop_id: i64,
     pub provider: &'a str,
@@ -179,13 +180,13 @@ impl Upsert<'_> {
                ON CONFLICT(hop_id, provider) DO UPDATE SET
                    status = excluded.status,
                    delay_minutes = excluded.delay_minutes,
-                   dep_gate = excluded.dep_gate,
-                   dep_terminal = excluded.dep_terminal,
-                   arr_gate = excluded.arr_gate,
-                   arr_terminal = excluded.arr_terminal,
-                   dep_platform = excluded.dep_platform,
-                   arr_platform = excluded.arr_platform,
-                   aircraft_reg = excluded.aircraft_reg,
+                   dep_gate = COALESCE(NULLIF(excluded.dep_gate, ''), dep_gate),
+                   dep_terminal = COALESCE(NULLIF(excluded.dep_terminal, ''), dep_terminal),
+                   arr_gate = COALESCE(NULLIF(excluded.arr_gate, ''), arr_gate),
+                   arr_terminal = COALESCE(NULLIF(excluded.arr_terminal, ''), arr_terminal),
+                   dep_platform = COALESCE(NULLIF(excluded.dep_platform, ''), dep_platform),
+                   arr_platform = COALESCE(NULLIF(excluded.arr_platform, ''), arr_platform),
+                   aircraft_reg = COALESCE(NULLIF(excluded.aircraft_reg, ''), aircraft_reg),
                    raw_json = excluded.raw_json,
                    fetched_at = datetime('now')",
             self.hop_id,
@@ -207,7 +208,59 @@ impl Upsert<'_> {
     }
 }
 
-/// Fetch the most recent status enrichment for a hop.
+/// Record when to ask a provider about a journey again, leaving any status that
+/// was found before as it is.
+pub struct ScheduleCheck<'a> {
+    pub hop_id: i64,
+    pub provider: &'a str,
+    pub after_secs: i64,
+}
+
+impl ScheduleCheck<'_> {
+    /// # Errors
+    ///
+    /// Returns an error if the upsert fails.
+    pub async fn execute(&self, pool: &SqlitePool) -> Result<(), sqlx::Error> {
+        let after = format!("+{} seconds", self.after_secs);
+        sqlx::query!(
+            r"INSERT INTO status_enrichments (hop_id, provider, status, raw_json, next_check_at)
+               VALUES (?, ?, '', '', datetime('now', ?))
+               ON CONFLICT(hop_id, provider) DO UPDATE SET next_check_at = excluded.next_check_at",
+            self.hop_id,
+            self.provider,
+            after,
+        )
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+}
+
+/// Whether it is too early to ask a provider about a journey again.
+pub struct IsCheckPending<'a> {
+    pub hop_id: i64,
+    pub provider: &'a str,
+}
+
+impl IsCheckPending<'_> {
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub async fn execute(&self, pool: &SqlitePool) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar!(
+            r#"SELECT EXISTS(
+                   SELECT 1 FROM status_enrichments
+                   WHERE hop_id = ? AND provider = ? AND next_check_at > datetime('now')
+               ) as "pending!: bool""#,
+            self.hop_id,
+            self.provider,
+        )
+        .fetch_one(pool)
+        .await
+    }
+}
+
+/// Fetch the status to show for a hop. See [`GetByHopIds`] for which one.
 pub struct GetByHopId {
     pub hop_id: i64,
 }
@@ -236,7 +289,7 @@ impl GetByHopId {
                    fetched_at as "fetched_at!: String"
                FROM status_enrichments
                WHERE hop_id = ?
-               ORDER BY fetched_at DESC
+               ORDER BY status = '', provider = 'opensky', fetched_at DESC, id DESC
                LIMIT 1"#,
             self.hop_id,
         )
@@ -245,7 +298,9 @@ impl GetByHopId {
     }
 }
 
-/// Fetch the most recent status enrichments for multiple hops.
+/// Fetch the status to show for each of several hops: the newest one a provider
+/// has data for. A route check says nothing about delays, so it only counts when
+/// there is no other status.
 pub struct GetByHopIds {
     pub hop_ids: Vec<i64>,
 }
@@ -278,14 +333,14 @@ impl GetByHopIds {
                    se.raw_json as "raw_json!: String",
                    se.fetched_at as "fetched_at!: String"
                FROM status_enrichments se
-               INNER JOIN (
-                   SELECT hop_id, MAX(fetched_at) AS max_fetched
-                   FROM status_enrichments
-                   WHERE hop_id IN (SELECT value FROM json_each(?))
-                   GROUP BY hop_id
-               ) latest ON se.hop_id = latest.hop_id AND se.fetched_at = latest.max_fetched
-               WHERE se.hop_id IN (SELECT value FROM json_each(?))"#,
-            ids_json,
+               WHERE se.hop_id IN (SELECT value FROM json_each(?))
+                 AND se.id = (
+                     SELECT best.id FROM status_enrichments best
+                     WHERE best.hop_id = se.hop_id
+                     ORDER BY best.status = '', best.provider = 'opensky',
+                              best.fetched_at DESC, best.id DESC
+                     LIMIT 1
+                 )"#,
             ids_json,
         )
         .fetch_all(pool)
@@ -782,5 +837,78 @@ mod tests {
             .await
             .expect("get failed");
         assert!(row.is_none());
+    }
+
+    fn status<'a>(hop_id: i64, provider: &'a str, status: &'a str, gate: &'a str) -> Upsert<'a> {
+        Upsert {
+            hop_id,
+            provider,
+            status,
+            delay_minutes: Some(20),
+            dep_gate: gate,
+            dep_terminal: "",
+            arr_gate: "",
+            arr_terminal: "",
+            dep_platform: "",
+            arr_platform: "",
+            aircraft_reg: "",
+            raw_json: "{}",
+        }
+    }
+
+    #[tokio::test]
+    async fn finding_nothing_new_keeps_the_last_status() {
+        let pool = test_pool().await;
+        let user_id = test_user(&pool, "alice").await;
+        let hop_id = insert_hop(&pool, user_id).await;
+        let pending = IsCheckPending {
+            hop_id,
+            provider: "airlabs",
+        };
+        assert!(!pending.execute(&pool).await.expect("check failed"));
+        let first = status(hop_id, "airlabs", "active", "B22");
+        first.execute(&pool).await.expect("upsert failed");
+        assert!(!pending.execute(&pool).await.expect("check failed"));
+        ScheduleCheck {
+            hop_id,
+            provider: "airlabs",
+            after_secs: 60,
+        }
+        .execute(&pool)
+        .await
+        .expect("schedule failed");
+
+        assert!(pending.execute(&pool).await.expect("check failed"));
+        let second = status(hop_id, "airlabs", "landed", "");
+        second.execute(&pool).await.expect("upsert failed");
+        let row = GetByHopId { hop_id }.execute(&pool).await;
+        let row = row.expect("get failed").expect("status is gone");
+        assert_eq!(
+            (row.status.as_str(), row.dep_gate.as_str()),
+            ("landed", "B22")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_route_check_does_not_hide_a_delay() {
+        let pool = test_pool().await;
+        let user_id = test_user(&pool, "alice").await;
+        let hop_id = insert_hop(&pool, user_id).await;
+        let delay = status(hop_id, "airlabs", "active", "");
+        delay.execute(&pool).await.expect("upsert failed");
+        let route_check = status(hop_id, "opensky", "verified", "");
+        route_check.execute(&pool).await.expect("upsert failed");
+
+        let one = GetByHopId { hop_id }.execute(&pool).await;
+        assert_eq!(
+            one.expect("get failed").expect("missing").provider,
+            "airlabs"
+        );
+        let many = GetByHopIds {
+            hop_ids: vec![hop_id],
+        };
+        let many = many.execute(&pool).await.expect("get failed");
+        assert_eq!(many.len(), 1);
+        assert_eq!(many[0].provider, "airlabs");
     }
 }

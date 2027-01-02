@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM tripit_hops\n              WHERE user_id = ? AND hop_id IN (\n                  SELECT id FROM hops\n                  WHERE user_id = ? AND trip_id NOT LIKE ?\n                    AND id NOT IN (SELECT value FROM json_each(?))\n              )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "ea2c36dd01228745aa9416a89177a22fa0e0d0f3bc14b939ea331036301f1e64"
+}

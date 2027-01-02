@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO hops (trip_id, user_id, travel_type, origin_name, dest_name, start_date, end_date)\n             VALUES (?, ?, 'air', 'LHR', 'JFK', '2024-01-05', '2024-01-05')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "4228448fdfc97e4a00154fbc398c31c057ec60e0f6f64db01ae57c9e1ba96a84"
+}

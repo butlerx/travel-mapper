@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO tripit_hops (hop_id, user_id, tripit_trip_id, segment_id, values_json)\n              VALUES (?, ?, ?, ?, ?)\n              ON CONFLICT(hop_id) DO UPDATE SET\n                  tripit_trip_id = excluded.tripit_trip_id,\n                  segment_id = COALESCE(excluded.segment_id, segment_id),\n                  values_json = excluded.values_json,\n                  synced_at = datetime('now')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "06f5ce8e230ce1ed2fb2c56c3a3a4e89298367cf93d49a7fa9ddf85f681e87d7"
+}

@@ -159,10 +159,8 @@ fn Settings(
                 {tripit_connected.filter(|v| v == "connected").map(|_| view! {
                     <div class="alert alert-success" role="status">"TripIt account connected successfully!"</div>
                 })}
-                {csv_imported.map(|count| view! {
-                    <div class="alert alert-success" role="status">
-                        {format!("Successfully imported {count} flights!")}
-                    </div>
+                {csv_imported.map(|summary| view! {
+                    <div class="alert alert-success" role="status">{summary}</div>
                 })}
                 {ics_imported.map(|count| view! {
                     <div class="alert alert-success" role="status">
@@ -434,7 +432,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("GET")
-                    .uri("/settings?csv=42")
+                    .uri("/settings?csv=Imported%2042%20new%20flights")
                     .header(header::COOKIE, cookie)
                     .header(header::HOST, "localhost")
                     .header(header::ACCEPT, "text/html")
@@ -446,7 +444,7 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::OK);
         let body = body_text(response).await;
-        assert!(body.contains("42 flights"));
+        assert!(body.contains("Imported 42 new flights"));
         assert!(body.contains("alert-success"));
     }
 }

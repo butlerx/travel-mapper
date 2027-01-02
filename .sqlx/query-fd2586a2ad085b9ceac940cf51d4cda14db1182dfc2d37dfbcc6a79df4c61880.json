@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT user_trip_id as \"id!: i64\" FROM hops\n               WHERE user_id = ? AND trip_id LIKE ? AND user_trip_id IS NOT NULL\n                 AND id NOT IN (SELECT value FROM json_each(?))",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "hops",
+            "name": "user_trip_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "fd2586a2ad085b9ceac940cf51d4cda14db1182dfc2d37dfbcc6a79df4c61880"
+}

@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT h.cost_amount as \"cost: f64\", f.airline, a.filename, s.status\n               FROM hops h\n               JOIN flight_details f ON f.hop_id = h.id\n               JOIN attachments a ON a.hop_id = h.id\n               JOIN status_enrichments s ON s.hop_id = h.id\n               WHERE h.id = 7 AND h.user_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "cost: f64",
+        "ordinal": 0,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "hops",
+            "name": "cost_amount"
+          }
+        }
+      },
+      {
+        "name": "airline",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "flight_details",
+            "name": "airline"
+          }
+        }
+      },
+      {
+        "name": "filename",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "attachments",
+            "name": "filename"
+          }
+        }
+      },
+      {
+        "name": "status",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_enrichments",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "a5dea498a90c77990ef85ce8622dcfc8da896e32b9bc89d76bd1871f15cd6baa"
+}

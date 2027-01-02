@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT h.id as \"id!: i64\",\n                      COALESCE(NULLIF(f.flight_number, ''), r.train_number, '') as \"number!: String\"\n               FROM hops h\n               LEFT JOIN flight_details f ON f.hop_id = h.id\n               LEFT JOIN rail_details r ON r.hop_id = h.id\n               WHERE h.user_id = ? AND h.travel_type = ?\n                 AND h.origin_name = ? AND h.dest_name = ? AND h.start_date = ?\n               ORDER BY h.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "hops",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "number!: String",
+        "ordinal": 1,
+        "type_info": "Null",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "70c69bd8f3eebf4e050a478f666858591f382866728af31e637889df9ca0df9b"
+}

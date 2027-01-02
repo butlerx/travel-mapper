@@ -46,23 +46,24 @@ pub mod users;
 /// Returns an error if the pool cannot be created, pragmas cannot be applied,
 /// or migrations fail.
 pub async fn create_pool(database_url: &str) -> Result<sqlx::SqlitePool, sqlx::Error> {
-    let options = database_url
-        .parse::<sqlx::sqlite::SqliteConnectOptions>()?
-        .create_if_missing(true);
-    let pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(5)
-        .connect_with(options)
-        .await?;
-
-    sqlx::query("PRAGMA journal_mode=WAL")
-        .execute(&pool)
-        .await?;
-    sqlx::query("PRAGMA busy_timeout=5000")
-        .execute(&pool)
-        .await?;
-
+    let pool = connect(database_url).await?;
     sqlx::migrate!().run(&pool).await?;
     Ok(pool)
+}
+
+/// Settings go in the connect options, so they hold for every connection in the
+/// pool and not only the first.
+async fn connect(database_url: &str) -> Result<sqlx::SqlitePool, sqlx::Error> {
+    let options = database_url
+        .parse::<sqlx::sqlite::SqliteConnectOptions>()?
+        .create_if_missing(true)
+        .foreign_keys(true)
+        .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+        .busy_timeout(std::time::Duration::from_secs(5));
+    sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(5)
+        .connect_with(options)
+        .await
 }
 
 #[cfg(test)]
@@ -99,5 +100,66 @@ pub(crate) mod tests {
             .await
             .expect("sync_state missing");
         assert_eq!(state.sync_status, "idle");
+    }
+
+    /// Rebuilding `hops` drops a table that others reference with a cascade, so
+    /// check on a database from before that everything attached survives.
+    #[tokio::test]
+    async fn rebuilding_hops_keeps_what_is_attached_to_a_journey() {
+        let url = format!("sqlite:file:{}?mode=memory&cache=shared", Uuid::new_v4());
+        let pool = connect(&url).await.expect("connect failed");
+        let migrator = sqlx::migrate!();
+        migrator.run_to(21, &pool).await.expect("old schema failed");
+
+        let user_id = test_user(&pool, "alice").await;
+        sqlx::query!(
+            r"INSERT INTO hops (id, trip_id, travel_type, origin_name, dest_name, start_date,
+                                end_date, user_id, cost_amount)
+              VALUES (7, '1:tripit:5', 'air', 'DUB', 'LHR', '2024-01-01', '2024-01-01', ?, 99.5)",
+            user_id,
+        )
+        .execute(&pool)
+        .await
+        .expect("hop failed");
+        sqlx::query!("INSERT INTO flight_details (hop_id, airline) VALUES (7, 'EI')")
+            .execute(&pool)
+            .await
+            .expect("details failed");
+        sqlx::query!(
+            r"INSERT INTO attachments (hop_id, user_id, filename, content_type, size_bytes, storage_path)
+              VALUES (7, ?, 'a.png', 'image/png', 1, '1/a.png')",
+            user_id,
+        )
+        .execute(&pool)
+        .await
+        .expect("attachment failed");
+        sqlx::query!("INSERT INTO status_enrichments (hop_id, status) VALUES (7, 'landed')")
+            .execute(&pool)
+            .await
+            .expect("status failed");
+
+        migrator.run(&pool).await.expect("upgrade failed");
+
+        let kept = sqlx::query!(
+            r#"SELECT h.cost_amount as "cost: f64", f.airline, a.filename, s.status
+               FROM hops h
+               JOIN flight_details f ON f.hop_id = h.id
+               JOIN attachments a ON a.hop_id = h.id
+               JOIN status_enrichments s ON s.hop_id = h.id
+               WHERE h.id = 7 AND h.user_id = ?"#,
+            user_id,
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("journey or something attached to it is gone");
+        assert_eq!(kept.cost, Some(99.5));
+        assert_eq!(kept.airline, "EI");
+        assert_eq!(kept.filename, "a.png");
+        assert_eq!(kept.status, "landed");
+        let broken = sqlx::query("PRAGMA foreign_key_check")
+            .fetch_all(&pool)
+            .await
+            .expect("check failed");
+        assert!(broken.is_empty());
     }
 }

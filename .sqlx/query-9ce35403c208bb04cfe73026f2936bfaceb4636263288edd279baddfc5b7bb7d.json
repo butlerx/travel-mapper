@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO status_enrichments (hop_id, status) VALUES (7, 'landed')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "9ce35403c208bb04cfe73026f2936bfaceb4636263288edd279baddfc5b7bb7d"
+}

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT user_trip_id as \"user_trip_id?: i64\" FROM hops WHERE id = ? AND user_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "user_trip_id?: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "hops",
+            "name": "user_trip_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "72a869a7e179cc68b59c0d03c85a176744ed314bf3f4c09fc0099a3f80f6fcd0"
+}

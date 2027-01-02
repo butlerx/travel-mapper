@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT carrier_name, vehicle_description, confirmation_num, notes\n             FROM transport_details WHERE hop_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "carrier_name",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "transport_details",
+            "name": "carrier_name"
+          }
+        }
+      },
+      {
+        "name": "vehicle_description",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "transport_details",
+            "name": "vehicle_description"
+          }
+        }
+      },
+      {
+        "name": "confirmation_num",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "transport_details",
+            "name": "confirmation_num"
+          }
+        }
+      },
+      {
+        "name": "notes",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "transport_details",
+            "name": "notes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "433b8d9958362bd23d28eee240de26a49c2e346b05df0d5139d76686ce4373e9"
+}

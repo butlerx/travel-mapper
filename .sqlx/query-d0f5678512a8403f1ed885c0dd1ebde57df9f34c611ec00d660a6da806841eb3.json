@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE hops SET origin_name = 'LCY', start_date = '2024-01-02'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "d0f5678512a8403f1ed885c0dd1ebde57df9f34c611ec00d660a6da806841eb3"
+}

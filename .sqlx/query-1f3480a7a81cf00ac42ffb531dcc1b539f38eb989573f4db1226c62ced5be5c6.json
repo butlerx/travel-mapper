@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO flight_details (\n           hop_id,\n           airline,\n           flight_number,\n           aircraft_type,\n           cabin_class,\n           seat,\n           pnr\n       ) VALUES (?, ?, ?, ?, ?, ?, ?)\n       ON CONFLICT(hop_id) DO UPDATE SET\n           airline = excluded.airline,\n           flight_number = excluded.flight_number,\n           aircraft_type = excluded.aircraft_type,\n           cabin_class = excluded.cabin_class,\n           seat = excluded.seat,\n           pnr = excluded.pnr",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "1f3480a7a81cf00ac42ffb531dcc1b539f38eb989573f4db1226c62ced5be5c6"
+}

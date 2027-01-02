@@ -29,6 +29,8 @@ pub(super) fn CsvImportSection() -> impl IntoView {
                     />
                 </div>
                 <button type="submit" class="btn btn-primary">"Import Flights"</button>
+                " "
+                <button type="submit" name="dry_run" value="true" class="btn btn-secondary">"Preview"</button>
             </form>
         </section>
     }

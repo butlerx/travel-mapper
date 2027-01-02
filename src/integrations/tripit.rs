@@ -4,4 +4,6 @@ mod auth;
 mod fetch;
 
 pub use auth::{AuthError, OAuthTokenPair, TripItAuth, TripItConsumer};
-pub use fetch::{FetchError, Trip, TripItApi, TripItClient, fetch_trips};
+#[cfg(test)]
+pub use fetch::Trip;
+pub use fetch::{FetchError, FetchedTrips, TripItApi, TripItClient, fetch_trips};

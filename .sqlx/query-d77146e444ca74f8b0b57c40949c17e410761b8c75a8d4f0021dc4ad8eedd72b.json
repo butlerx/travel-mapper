@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE hops\n              SET cost_amount = CASE WHEN ?1 THEN COALESCE(?2, cost_amount) ELSE COALESCE(cost_amount, ?2) END,\n                  cost_currency = CASE WHEN ?1 THEN COALESCE(?3, cost_currency) ELSE COALESCE(cost_currency, ?3) END,\n                  loyalty_program = CASE WHEN ?1 THEN COALESCE(?4, loyalty_program) ELSE COALESCE(loyalty_program, ?4) END,\n                  miles_earned = CASE WHEN ?1 THEN COALESCE(?5, miles_earned) ELSE COALESCE(miles_earned, ?5) END\n              WHERE id = ?6",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "d77146e444ca74f8b0b57c40949c17e410761b8c75a8d4f0021dc4ad8eedd72b"
+}

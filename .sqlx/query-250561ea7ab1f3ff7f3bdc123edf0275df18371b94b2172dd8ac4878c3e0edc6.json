@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO trips (user_id, name, tripit_id, tripit_name) VALUES (?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "250561ea7ab1f3ff7f3bdc123edf0275df18371b94b2172dd8ac4878c3e0edc6"
+}

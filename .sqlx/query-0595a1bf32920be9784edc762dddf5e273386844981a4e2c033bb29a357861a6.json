@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT carrier, train_number, service_class, coach_number, seats,\n                    confirmation_num, booking_site, notes\n             FROM rail_details WHERE hop_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "carrier",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "rail_details",
+            "name": "carrier"
+          }
+        }
+      },
+      {
+        "name": "train_number",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "rail_details",
+            "name": "train_number"
+          }
+        }
+      },
+      {
+        "name": "service_class",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "rail_details",
+            "name": "service_class"
+          }
+        }
+      },
+      {
+        "name": "coach_number",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "rail_details",
+            "name": "coach_number"
+          }
+        }
+      },
+      {
+        "name": "seats",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "rail_details",
+            "name": "seats"
+          }
+        }
+      },
+      {
+        "name": "confirmation_num",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "rail_details",
+            "name": "confirmation_num"
+          }
+        }
+      },
+      {
+        "name": "booking_site",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "rail_details",
+            "name": "booking_site"
+          }
+        }
+      },
+      {
+        "name": "notes",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "rail_details",
+            "name": "notes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "0595a1bf32920be9784edc762dddf5e273386844981a4e2c033bb29a357861a6"
+}

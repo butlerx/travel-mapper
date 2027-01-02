@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE hops\n              SET travel_type = ?,\n                  origin_name = ?, origin_lat = ?, origin_lng = ?, origin_country = ?,\n                  dest_name = ?, dest_lat = ?, dest_lng = ?, dest_country = ?,\n                  start_date = ?, end_date = ?,\n                  updated_at = datetime('now')\n              WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 12
+    },
+    "nullable": []
+  },
+  "hash": "010666f17616f82671c78df44b03a2c2c82bbb0b640ca68413f60f753c55da16"
+}

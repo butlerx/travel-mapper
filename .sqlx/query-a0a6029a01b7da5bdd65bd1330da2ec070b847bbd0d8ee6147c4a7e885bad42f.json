@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT t.values_json\n         FROM tripit_hops t JOIN hops h ON h.id = t.hop_id\n         WHERE t.hop_id = ? AND h.user_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "values_json",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tripit_hops",
+            "name": "values_json"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a0a6029a01b7da5bdd65bd1330da2ec070b847bbd0d8ee6147c4a7e885bad42f"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE hops SET deleted_at = datetime('now', '-31 days')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "6a4a25f9b7dfeded5727a0d669bc7d2fefae40a5e9b9c9cf02f85587983d6274"
+}

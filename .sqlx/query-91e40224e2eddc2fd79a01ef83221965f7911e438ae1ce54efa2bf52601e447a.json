@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO rail_details (\n           hop_id,\n           carrier,\n           train_number,\n           service_class,\n           coach_number,\n           seats,\n           confirmation_num,\n           booking_site,\n           notes\n       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)\n       ON CONFLICT(hop_id) DO UPDATE SET\n           carrier = excluded.carrier,\n           train_number = excluded.train_number,\n           service_class = excluded.service_class,\n           coach_number = excluded.coach_number,\n           seats = excluded.seats,\n           confirmation_num = excluded.confirmation_num,\n           booking_site = excluded.booking_site,\n           notes = excluded.notes",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "91e40224e2eddc2fd79a01ef83221965f7911e438ae1ce54efa2bf52601e447a"
+}

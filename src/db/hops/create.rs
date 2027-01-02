@@ -1,10 +1,12 @@
 use super::{
-    Row, insert_boat_detail, insert_flight_detail, insert_rail_detail, insert_transport_detail,
+    Row,
+    matching::{Details, NewHop, OnMatch},
     scoped_trip_id,
 };
 use sqlx::SqlitePool;
 
-/// Insert or replace travel hops for a trip in a single transaction.
+/// Add travel hops for a trip in a single transaction. A hop the user already
+/// has is filled in rather than added again.
 pub struct Create<'a> {
     pub trip_id: &'a str,
     pub user_id: i64,
@@ -16,77 +18,25 @@ impl Create<'_> {
     ///
     /// Returns an error if inserting any hop fails.
     pub async fn execute(&self, pool: &SqlitePool) -> Result<u64, sqlx::Error> {
-        if self.hops.is_empty() {
-            return Ok(0);
-        }
-
         let mut tx = pool.begin().await?;
-        let mut inserted = 0_u64;
+        let mut stored = 0_u64;
         let db_trip_id = scoped_trip_id(self.user_id, self.trip_id);
 
         for hop in self.hops {
-            let trip_id = db_trip_id.as_str();
             let travel_type = hop.travel_type.to_string();
-            let origin_name = hop.origin_name.as_str();
-            let dest_name = hop.dest_name.as_str();
-            let start_date = hop.start_date.as_str();
-            let end_date = hop.end_date.as_str();
-
-            let result = sqlx::query!(
-                r"INSERT OR REPLACE INTO hops (
-                   trip_id,
-                   user_id,
-                   travel_type,
-                   origin_name,
-                   origin_lat,
-                   origin_lng,
-                   origin_country,
-                   dest_name,
-                   dest_lat,
-                   dest_lng,
-                   dest_country,
-                   start_date,
-                   end_date,
-                   raw_json,
-                   updated_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))",
-                trip_id,
-                self.user_id,
-                travel_type,
-                origin_name,
-                hop.origin_lat,
-                hop.origin_lng,
-                hop.origin_country,
-                dest_name,
-                hop.dest_lat,
-                hop.dest_lng,
-                hop.dest_country,
-                start_date,
-                end_date,
-                hop.raw_json,
-            )
-            .execute(&mut *tx)
-            .await?;
-
-            let hop_id = result.last_insert_rowid();
-            if let Some(detail) = &hop.flight_detail {
-                insert_flight_detail(&mut tx, hop_id, detail).await?;
-            }
-            if let Some(detail) = &hop.rail_detail {
-                insert_rail_detail(&mut tx, hop_id, detail).await?;
-            }
-            if let Some(detail) = &hop.boat_detail {
-                insert_boat_detail(&mut tx, hop_id, detail).await?;
-            }
-            if let Some(detail) = &hop.transport_detail {
-                insert_transport_detail(&mut tx, hop_id, detail).await?;
-            }
-
-            inserted += 1;
+            let details = Details::from(hop);
+            let hop_id = NewHop::from_row(self.user_id, &db_trip_id, &travel_type, hop)
+                .upsert(&mut tx, details.service_number())
+                .await?
+                .id;
+            details
+                .write(&mut tx, hop_id, OnMatch::KeepExisting)
+                .await?;
+            stored += 1;
         }
 
         tx.commit().await?;
-        Ok(inserted)
+        Ok(stored)
     }
 }
 
@@ -137,13 +87,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn insert_hops_duplicate_unique_key_replaces_row() {
+    async fn adding_a_journey_twice_keeps_one_and_its_values() {
         let pool = test_pool().await;
         let user_id = test_user(&pool, "alice").await;
 
         let first = sample_hop(TravelType::Air, "LHR", "JFK", "2024-03-01", "2024-03-01");
-        let mut replacement = first.clone();
-        replacement.origin_lat = 99.9;
+        let original_lat = first.origin_lat;
+        let mut again = first.clone();
+        again.origin_lat = 99.9;
 
         Create {
             trip_id: "trip-1",
@@ -156,11 +107,11 @@ mod tests {
         Create {
             trip_id: "trip-1",
             user_id,
-            hops: &[replacement],
+            hops: &[again],
         }
         .execute(&pool)
         .await
-        .expect("replacement insert failed");
+        .expect("second insert failed");
 
         let fetched = GetAll {
             user_id,
@@ -170,6 +121,6 @@ mod tests {
         .await
         .expect("fetch failed");
         assert_eq!(fetched.len(), 1);
-        assert!((fetched[0].origin_lat - 99.9_f64).abs() < f64::EPSILON);
+        assert!((fetched[0].origin_lat - original_lat).abs() < f64::EPSILON);
     }
 }

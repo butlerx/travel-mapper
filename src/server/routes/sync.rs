@@ -25,6 +25,11 @@ pub struct SyncResponse {
     /// Number of individual travel journeys extracted.
     #[serde(rename = "journeys_fetched")]
     pub hops_fetched: u64,
+    /// Trips `TripIt` lists that could not be read. Nothing is removed when there are any.
+    pub trips_failed: u64,
+    /// Journeys moved to the trash because `TripIt` no longer has them.
+    #[serde(rename = "journeys_removed")]
+    pub hops_removed: u64,
     /// Wall-clock duration of the sync in milliseconds.
     pub duration_ms: u64,
 }
@@ -34,6 +39,8 @@ impl From<SyncOutcome> for SyncResponse {
         Self {
             trips_fetched: outcome.trips_fetched,
             hops_fetched: outcome.hops_fetched,
+            trips_failed: outcome.trips_failed,
+            hops_removed: outcome.hops_removed,
             duration_ms: outcome.duration_ms,
         }
     }
@@ -41,13 +48,20 @@ impl From<SyncOutcome> for SyncResponse {
 
 impl MultiFormatResponse for SyncResponse {
     const HTML_TITLE: &'static str = "Sync Result";
-    const CSV_HEADERS: &'static [&'static str] =
-        &["trips_fetched", "journeys_fetched", "duration_ms"];
+    const CSV_HEADERS: &'static [&'static str] = &[
+        "trips_fetched",
+        "journeys_fetched",
+        "trips_failed",
+        "journeys_removed",
+        "duration_ms",
+    ];
 
     fn csv_row(&self) -> Vec<String> {
         vec![
             self.trips_fetched.to_string(),
             self.hops_fetched.to_string(),
+            self.trips_failed.to_string(),
+            self.hops_removed.to_string(),
             self.duration_ms.to_string(),
         ]
     }

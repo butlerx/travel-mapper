@@ -170,6 +170,10 @@ pub enum FetchError {
 
     #[error("OAuth signing failed: {0}")]
     Auth(#[from] AuthError),
+
+    /// A reply that parsed as JSON but is not what the endpoint returns.
+    #[error("unexpected reply from TripIt: {0}")]
+    Unexpected(&'static str),
 }
 
 #[cfg(test)]

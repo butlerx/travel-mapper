@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE hops\n              SET deleted_at = datetime('now'), deleted_by = 'sync',\n                  deleted_user_id = user_id, user_id = NULL\n              WHERE user_id = ? AND trip_id LIKE ?\n                AND id NOT IN (SELECT value FROM json_each(?))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "336b69d0a160af8f01aa11244199ebc35e4719790fbb2d4b69e23a29ffc8cb96"
+}

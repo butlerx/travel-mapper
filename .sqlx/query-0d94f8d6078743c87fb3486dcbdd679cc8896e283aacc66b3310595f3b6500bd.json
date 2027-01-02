@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE hops\n              SET origin_lat = CASE WHEN origin_lat = 0.0 AND origin_lng = 0.0 THEN ? ELSE origin_lat END,\n                  origin_lng = CASE WHEN origin_lat = 0.0 AND origin_lng = 0.0 THEN ? ELSE origin_lng END,\n                  origin_country = COALESCE(origin_country, ?),\n                  dest_lat = CASE WHEN dest_lat = 0.0 AND dest_lng = 0.0 THEN ? ELSE dest_lat END,\n                  dest_lng = CASE WHEN dest_lat = 0.0 AND dest_lng = 0.0 THEN ? ELSE dest_lng END,\n                  dest_country = COALESCE(dest_country, ?),\n                  updated_at = datetime('now')\n              WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "0d94f8d6078743c87fb3486dcbdd679cc8896e283aacc66b3310595f3b6500bd"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO flight_details (\n           hop_id, airline, flight_number, dep_terminal, dep_gate,\n           arr_terminal, arr_gate, canceled, diverted_to,\n           gate_dep_scheduled, gate_dep_actual,\n           takeoff_scheduled, takeoff_actual,\n           landing_scheduled, landing_actual,\n           gate_arr_scheduled, gate_arr_actual,\n           aircraft_type, tail_number, pnr, seat,\n           seat_type, cabin_class, flight_reason, notes\n       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n       ON CONFLICT(hop_id) DO UPDATE SET\n           airline = excluded.airline,\n           flight_number = excluded.flight_number,\n           dep_terminal = excluded.dep_terminal,\n           dep_gate = excluded.dep_gate,\n           arr_terminal = excluded.arr_terminal,\n           arr_gate = excluded.arr_gate,\n           canceled = excluded.canceled,\n           diverted_to = excluded.diverted_to,\n           gate_dep_scheduled = excluded.gate_dep_scheduled,\n           gate_dep_actual = excluded.gate_dep_actual,\n           takeoff_scheduled = excluded.takeoff_scheduled,\n           takeoff_actual = excluded.takeoff_actual,\n           landing_scheduled = excluded.landing_scheduled,\n           landing_actual = excluded.landing_actual,\n           gate_arr_scheduled = excluded.gate_arr_scheduled,\n           gate_arr_actual = excluded.gate_arr_actual,\n           aircraft_type = excluded.aircraft_type,\n           tail_number = excluded.tail_number,\n           pnr = excluded.pnr,\n           seat = excluded.seat,\n           seat_type = excluded.seat_type,\n           cabin_class = excluded.cabin_class,\n           flight_reason = excluded.flight_reason,\n           notes = excluded.notes",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 25
+    },
+    "nullable": []
+  },
+  "hash": "25a2f2fb1290a811b2ed27b6d36e6002c30f5fd1b8e828cb4b2099640644a7b9"
+}

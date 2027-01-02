@@ -5,7 +5,9 @@ mod parsers;
 mod trips;
 
 pub use client::{FetchError, TripItApi, TripItClient};
-pub use trips::{Trip, fetch_trips};
+#[cfg(test)]
+pub use trips::Trip;
+pub use trips::{FetchedTrips, fetch_trips};
 
 use crate::db::hops::{
     BoatDetail, FlightDetail, RailDetail, Row as Hop, TransportDetail, TravelType,

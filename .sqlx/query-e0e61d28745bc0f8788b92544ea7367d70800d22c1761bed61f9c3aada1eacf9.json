@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM hops WHERE deleted_at < datetime('now', ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "e0e61d28745bc0f8788b92544ea7367d70800d22c1761bed61f9c3aada1eacf9"
+}

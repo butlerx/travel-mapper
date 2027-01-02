@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE hops SET cost_amount = 99.5, loyalty_program = 'Avios'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "471ebcbe49efd0ba4f33a82300854942755330497f6b06cf0d1442dc0828986f"
+}

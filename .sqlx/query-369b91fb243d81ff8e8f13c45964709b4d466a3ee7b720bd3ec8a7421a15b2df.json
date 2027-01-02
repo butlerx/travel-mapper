@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO status_enrichments (hop_id, provider, status, raw_json, next_check_at)\n               VALUES (?, ?, '', '', datetime('now', ?))\n               ON CONFLICT(hop_id, provider) DO UPDATE SET next_check_at = excluded.next_check_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "369b91fb243d81ff8e8f13c45964709b4d466a3ee7b720bd3ec8a7421a15b2df"
+}

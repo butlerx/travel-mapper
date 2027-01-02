@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT ship_name, cabin_type, cabin_number, confirmation_num, booking_site, notes\n                 FROM boat_details WHERE hop_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "ship_name",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "boat_details",
+            "name": "ship_name"
+          }
+        }
+      },
+      {
+        "name": "cabin_type",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "boat_details",
+            "name": "cabin_type"
+          }
+        }
+      },
+      {
+        "name": "cabin_number",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "boat_details",
+            "name": "cabin_number"
+          }
+        }
+      },
+      {
+        "name": "confirmation_num",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "boat_details",
+            "name": "confirmation_num"
+          }
+        }
+      },
+      {
+        "name": "booking_site",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "boat_details",
+            "name": "booking_site"
+          }
+        }
+      },
+      {
+        "name": "notes",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "boat_details",
+            "name": "notes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e53691ba0b52d55ab5d811501d1242d4e8e3fabe90ea1afc02f864a3751a0703"
+}

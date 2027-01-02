@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT airline, flight_number, aircraft_type, cabin_class, seat, pnr\n             FROM flight_details WHERE hop_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "airline",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "flight_details",
+            "name": "airline"
+          }
+        }
+      },
+      {
+        "name": "flight_number",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "flight_details",
+            "name": "flight_number"
+          }
+        }
+      },
+      {
+        "name": "aircraft_type",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "flight_details",
+            "name": "aircraft_type"
+          }
+        }
+      },
+      {
+        "name": "cabin_class",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "flight_details",
+            "name": "cabin_class"
+          }
+        }
+      },
+      {
+        "name": "seat",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "flight_details",
+            "name": "seat"
+          }
+        }
+      },
+      {
+        "name": "pnr",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "flight_details",
+            "name": "pnr"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e21e4d04270240a9b6a967eefe29b6de5019bbd9a1d918f791c461199d57dd19"
+}

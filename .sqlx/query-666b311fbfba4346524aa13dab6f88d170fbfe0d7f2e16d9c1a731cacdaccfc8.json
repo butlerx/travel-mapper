@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE hops SET user_trip_id = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "666b311fbfba4346524aa13dab6f88d170fbfe0d7f2e16d9c1a731cacdaccfc8"
+}

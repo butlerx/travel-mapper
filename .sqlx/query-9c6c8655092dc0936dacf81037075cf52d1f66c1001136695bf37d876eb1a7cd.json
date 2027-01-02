@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO flight_details (hop_id, airline) VALUES (7, 'EI')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "9c6c8655092dc0936dacf81037075cf52d1f66c1001136695bf37d876eb1a7cd"
+}

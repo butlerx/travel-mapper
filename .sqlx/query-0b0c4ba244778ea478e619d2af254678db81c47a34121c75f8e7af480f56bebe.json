@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE hops\n              SET deleted_at = datetime('now'), deleted_by = 'user',\n                  deleted_user_id = user_id, user_id = NULL\n              WHERE id = ? AND user_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "0b0c4ba244778ea478e619d2af254678db81c47a34121c75f8e7af480f56bebe"
+}

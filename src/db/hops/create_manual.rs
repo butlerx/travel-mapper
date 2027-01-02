@@ -1,12 +1,14 @@
 use super::{
-    ManualDetail, insert_boat_detail, insert_flight_detail, insert_rail_detail,
-    insert_transport_detail, scoped_trip_id,
+    ManualDetail,
+    matching::{Details, NewHop, OnMatch},
+    scoped_trip_id,
 };
 use crate::geocode::airports;
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
-/// Insert a single manually-entered hop with type-specific details.
+/// Add a single manually-entered hop with type-specific details. If the user
+/// already has this journey, `on_match` says whose values win.
 pub struct CreateManual<'a> {
     pub user_id: i64,
     pub origin: String,
@@ -17,6 +19,7 @@ pub struct CreateManual<'a> {
     pub cost_currency: Option<String>,
     pub loyalty_program: Option<&'a str>,
     pub miles_earned: Option<f64>,
+    pub on_match: OnMatch,
 }
 
 impl CreateManual<'_> {
@@ -25,83 +28,83 @@ impl CreateManual<'_> {
     /// Returns an error if inserting the hop or its details fails.
     pub async fn execute(&self, pool: &SqlitePool) -> Result<u64, sqlx::Error> {
         let trip_id = scoped_trip_id(self.user_id, &format!("manual:{}", Uuid::new_v4()));
-
-        let (travel_type, origin_lat, origin_lng, origin_country, dest_lat, dest_lng, dest_country) =
-            match &self.detail {
-                ManualDetail::Air(_) => {
-                    let o = airports::lookup_enriched(&self.origin);
-                    let d = airports::lookup_enriched(&self.destination);
-                    (
-                        "air",
-                        o.as_ref().map_or(0.0, |a| a.latitude),
-                        o.as_ref().map_or(0.0, |a| a.longitude),
-                        o.as_ref().map(|a| a.country_code.clone()),
-                        d.as_ref().map_or(0.0, |a| a.latitude),
-                        d.as_ref().map_or(0.0, |a| a.longitude),
-                        d.as_ref().map(|a| a.country_code.clone()),
-                    )
-                }
-                ManualDetail::Rail(_) => ("rail", 0.0, 0.0, None, 0.0, 0.0, None),
-                ManualDetail::Boat(_) => ("boat", 0.0, 0.0, None, 0.0, 0.0, None),
-                ManualDetail::Transport(_) => ("transport", 0.0, 0.0, None, 0.0, 0.0, None),
-            };
-
-        let origin = self.origin.as_str();
-        let destination = self.destination.as_str();
-        let date = self.date.as_str();
+        let (travel_type, details) = match &self.detail {
+            ManualDetail::Air(d) => (
+                "air",
+                Details {
+                    flight: Some(d),
+                    ..Details::default()
+                },
+            ),
+            ManualDetail::Rail(d) => (
+                "rail",
+                Details {
+                    rail: Some(d),
+                    ..Details::default()
+                },
+            ),
+            ManualDetail::Boat(d) => (
+                "boat",
+                Details {
+                    boat: Some(d),
+                    ..Details::default()
+                },
+            ),
+            ManualDetail::Transport(d) => (
+                "transport",
+                Details {
+                    transport: Some(d),
+                    ..Details::default()
+                },
+            ),
+        };
+        let airport = |code: &str| {
+            (travel_type == "air")
+                .then(|| airports::lookup_enriched(code))
+                .flatten()
+        };
+        let origin = airport(&self.origin);
+        let dest = airport(&self.destination);
 
         let mut tx = pool.begin().await?;
-
-        let result = sqlx::query!(
-            r"INSERT OR REPLACE INTO hops (
-               trip_id,
-               user_id,
-               travel_type,
-               origin_name,
-               origin_lat,
-               origin_lng,
-               origin_country,
-               dest_name,
-               dest_lat,
-               dest_lng,
-               dest_country,
-               start_date,
-               end_date,
-               cost_amount,
-               cost_currency,
-               loyalty_program,
-               miles_earned,
-               raw_json,
-               updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, datetime('now'))",
-            trip_id,
-            self.user_id,
+        let hop_id = NewHop {
+            user_id: self.user_id,
+            trip_id: &trip_id,
             travel_type,
-            origin,
-            origin_lat,
-            origin_lng,
-            origin_country,
-            destination,
-            dest_lat,
-            dest_lng,
-            dest_country,
-            date,
-            date,
+            origin_name: &self.origin,
+            origin_lat: origin.as_ref().map_or(0.0, |a| a.latitude),
+            origin_lng: origin.as_ref().map_or(0.0, |a| a.longitude),
+            origin_country: origin.as_ref().map(|a| a.country_code.as_str()),
+            dest_name: &self.destination,
+            dest_lat: dest.as_ref().map_or(0.0, |a| a.latitude),
+            dest_lng: dest.as_ref().map_or(0.0, |a| a.longitude),
+            dest_country: dest.as_ref().map(|a| a.country_code.as_str()),
+            start_date: &self.date,
+            end_date: &self.date,
+            raw_json: None,
+        }
+        .upsert(&mut tx, details.service_number())
+        .await?
+        .id;
+        details.write(&mut tx, hop_id, self.on_match).await?;
+
+        let overwrite = self.on_match == OnMatch::Overwrite;
+        sqlx::query!(
+            r"UPDATE hops
+              SET cost_amount = CASE WHEN ?1 THEN COALESCE(?2, cost_amount) ELSE COALESCE(cost_amount, ?2) END,
+                  cost_currency = CASE WHEN ?1 THEN COALESCE(?3, cost_currency) ELSE COALESCE(cost_currency, ?3) END,
+                  loyalty_program = CASE WHEN ?1 THEN COALESCE(?4, loyalty_program) ELSE COALESCE(loyalty_program, ?4) END,
+                  miles_earned = CASE WHEN ?1 THEN COALESCE(?5, miles_earned) ELSE COALESCE(miles_earned, ?5) END
+              WHERE id = ?6",
+            overwrite,
             self.cost_amount,
             self.cost_currency,
             self.loyalty_program,
             self.miles_earned,
+            hop_id,
         )
         .execute(&mut *tx)
         .await?;
-
-        let hop_id = result.last_insert_rowid();
-        match &self.detail {
-            ManualDetail::Air(d) => insert_flight_detail(&mut tx, hop_id, d).await?,
-            ManualDetail::Rail(d) => insert_rail_detail(&mut tx, hop_id, d).await?,
-            ManualDetail::Boat(d) => insert_boat_detail(&mut tx, hop_id, d).await?,
-            ManualDetail::Transport(d) => insert_transport_detail(&mut tx, hop_id, d).await?,
-        }
 
         tx.commit().await?;
         Ok(1)
@@ -117,7 +120,7 @@ mod tests {
         tests::{test_pool, test_user},
     };
 
-    use super::CreateManual;
+    use super::{CreateManual, OnMatch};
 
     #[tokio::test]
     async fn create_manual_inserts_hop_and_flight_detail() {
@@ -141,6 +144,7 @@ mod tests {
             cost_currency: None,
             loyalty_program: None,
             miles_earned: None,
+            on_match: OnMatch::Overwrite,
         }
         .execute(&pool)
         .await
@@ -197,6 +201,7 @@ mod tests {
             cost_currency: None,
             loyalty_program: None,
             miles_earned: None,
+            on_match: OnMatch::Overwrite,
         }
         .execute(&pool)
         .await
@@ -248,6 +253,7 @@ mod tests {
             cost_currency: None,
             loyalty_program: None,
             miles_earned: None,
+            on_match: OnMatch::Overwrite,
         }
         .execute(&pool)
         .await
@@ -296,6 +302,7 @@ mod tests {
             cost_currency: None,
             loyalty_program: None,
             miles_earned: None,
+            on_match: OnMatch::Overwrite,
         }
         .execute(&pool)
         .await

@@ -16,37 +16,31 @@ use crate::{
     },
 };
 use sqlx::SqlitePool;
-use std::time::Instant;
+use std::{fmt::Write as _, time::Instant};
 use tokio::sync::watch;
 
-/// Default enrichment TTL for non-realtime data (24 hours).
-pub(crate) const ENRICHMENT_TTL_SECS: i64 = 24 * 60 * 60;
+/// How long a status stays current for a journey more than a day away.
+const UPCOMING_TTL_SECS: i64 = 24 * 60 * 60;
+/// How long a status stays current around the day of travel.
+const TRAVEL_DAY_TTL_SECS: i64 = 2 * 60 * 60;
+/// A journey in the past no longer changes.
+const PAST_TTL_SECS: i64 = 365 * 24 * 60 * 60;
+/// How long to wait before repeating a lookup that failed.
+const FAILED_CHECK_RETRY_SECS: i64 = 30 * 60;
 
-/// Write an empty sentinel row so `is_enrichment_fresh` skips this hop/provider
-/// until the TTL expires.
-async fn write_no_data_sentinel(pool: &SqlitePool, hop_id: i64, provider: &str) {
-    if let Err(err) = (db::status_enrichments::Upsert {
+/// Record when `provider` should next be asked about a journey.
+async fn schedule_check(pool: &SqlitePool, hop_id: i64, provider: &str, after_secs: i64) {
+    if let Err(err) = (db::status_enrichments::ScheduleCheck {
         hop_id,
         provider,
-        status: "",
-        delay_minutes: None,
-        dep_gate: "",
-        dep_terminal: "",
-        arr_gate: "",
-        arr_terminal: "",
-        dep_platform: "",
-        arr_platform: "",
-        aircraft_reg: "",
-        raw_json: "",
+        after_secs,
     })
     .execute(pool)
     .await
     {
-        tracing::warn!(hop_id, error = %err, "failed to write no-data sentinel");
+        tracing::warn!(hop_id, provider, error = %err, "failed to schedule status check");
     }
 }
-/// Shorter TTL for flights departing within 1 day (2 hours).
-pub(crate) const REALTIME_TTL_SECS: i64 = 2 * 60 * 60;
 
 /// How often the worker runs a periodic enrichment sweep across all users.
 const PERIODIC_ENRICHMENT_INTERVAL: std::time::Duration = std::time::Duration::from_hours(4);
@@ -59,13 +53,11 @@ const RATE_LIMIT_BACKOFF: std::time::Duration = std::time::Duration::from_hours(
 pub(crate) struct SyncOutcome {
     pub(crate) trips_fetched: u64,
     pub(crate) hops_fetched: u64,
+    /// Trips `TripIt` lists that could not be read.
+    pub(crate) trips_failed: u64,
+    /// Journeys moved to the trash because `TripIt` no longer has them.
+    pub(crate) hops_removed: u64,
     pub(crate) duration_ms: u64,
-}
-
-fn trip_date_envelope(hops: &[crate::db::hops::Row]) -> (Option<String>, Option<String>) {
-    let start = hops.iter().map(|h| h.start_date.as_str()).min();
-    let end = hops.iter().map(|h| h.end_date.as_str()).max();
-    (start.map(String::from), end.map(String::from))
 }
 
 /// Errors that can occur during a `TripIt` sync.
@@ -109,11 +101,17 @@ pub(crate) async fn sync_all(
     .await?;
 
     let sync_result = async {
-        let trips = tripit::fetch_trips(api, geocoder).await?;
-        let trips_fetched = u64::try_from(trips.len()).unwrap_or(u64::MAX);
-        tracing::info!(user_id, trips_fetched, "fetched trips from TripIt");
+        let fetched = tripit::fetch_trips(api, geocoder).await?;
+        let trips_fetched = count(fetched.trips.len());
+        let trips_failed = count(fetched.failed.len());
+        tracing::info!(
+            user_id,
+            trips_fetched,
+            trips_failed,
+            "fetched trips from TripIt"
+        );
 
-        let hops_fetched = import_tripit_trips(pool, user_id, &trips).await?;
+        let (hops_fetched, hops_removed) = import_tripit_trips(pool, user_id, &fetched).await?;
 
         let now = sqlx::query_scalar!("SELECT datetime('now')")
             .fetch_one(pool)
@@ -125,6 +123,10 @@ pub(crate) async fn sync_all(
             i64::try_from(trips_fetched).map_err(|_| SyncError::CountOverflow("trips_fetched"))?;
         state.hops_fetched =
             i64::try_from(hops_fetched).map_err(|_| SyncError::CountOverflow("hops_fetched"))?;
+        state.trips_failed =
+            i64::try_from(trips_failed).map_err(|_| SyncError::CountOverflow("trips_failed"))?;
+        state.hops_removed =
+            i64::try_from(hops_removed).map_err(|_| SyncError::CountOverflow("hops_removed"))?;
         db::sync_state::Update {
             user_id,
             state: &state,
@@ -135,6 +137,8 @@ pub(crate) async fn sync_all(
         Ok(SyncOutcome {
             trips_fetched,
             hops_fetched,
+            trips_failed,
+            hops_removed,
             duration_ms: u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX),
         })
     }
@@ -145,6 +149,8 @@ pub(crate) async fn sync_all(
             user_id,
             trips = result.trips_fetched,
             hops = result.hops_fetched,
+            failed = result.trips_failed,
+            removed = result.hops_removed,
             duration_ms = result.duration_ms,
             "sync completed",
         ),
@@ -164,80 +170,61 @@ pub(crate) async fn sync_all(
     sync_result
 }
 
+fn count(len: usize) -> u64 {
+    u64::try_from(len).unwrap_or(u64::MAX)
+}
+
+/// Bring the user's journeys up to date with what `TripIt` returned. Returns
+/// how many journeys were synced and how many were moved to the trash.
 async fn import_tripit_trips(
     pool: &SqlitePool,
     user_id: i64,
-    trips: &[tripit::Trip],
-) -> Result<u64, SyncError> {
-    let mut hops_fetched = 0_u64;
-    let mut active_trip_ids = Vec::with_capacity(trips.len());
-
-    for trip in trips {
-        let tripit_trip_id = format!("tripit:{}", trip.id);
-        active_trip_ids.push(trip.id.clone());
-
-        let inserted = db::hops::ReplaceForTrip {
-            trip_id: &tripit_trip_id,
+    fetched: &tripit::FetchedTrips,
+) -> Result<(u64, u64), SyncError> {
+    let mut seen = Vec::new();
+    for trip in &fetched.trips {
+        let hop_ids = db::hops::SyncTripItTrip {
             user_id,
+            tripit_id: &trip.id,
+            name: &trip.display_name,
             hops: &trip.hops,
         }
         .execute(pool)
         .await?;
-        hops_fetched += inserted;
-
-        let (start_date, end_date) = trip_date_envelope(&trip.hops);
-        let local_trip_id = db::trips::UpsertFromTripIt {
-            user_id,
-            tripit_id: &trip.id,
-            name: &trip.display_name,
-            start_date: start_date.as_deref(),
-            end_date: end_date.as_deref(),
-        }
-        .execute(pool)
-        .await?;
-
-        let scoped = format!("{user_id}:{tripit_trip_id}");
-        let assigned = db::trips::AssignHopsBySourceTrip {
-            user_id,
-            source_trip_id: &scoped,
-            local_trip_id,
-        }
-        .execute(pool)
-        .await?;
-
         tracing::debug!(
             user_id,
             trip_id = trip.id,
-            display_name = trip.display_name,
-            inserted,
-            assigned,
-            local_trip_id,
-            "imported trip",
+            hops = hop_ids.len(),
+            "synced trip"
         );
+        seen.extend(hop_ids);
     }
 
-    let stale_hops_deleted = db::hops::DeleteStaleTripItTrips {
+    if !fetched.is_complete() {
+        tracing::warn!(
+            user_id,
+            listed = fetched.listed,
+            failed = fetched.failed.len(),
+            "fetch was incomplete, not removing any journeys",
+        );
+        return Ok((count(seen.len()), 0));
+    }
+    let active_trips: Vec<String> = fetched.trips.iter().map(|t| t.id.clone()).collect();
+    let removed = db::hops::TrashMissingTripItHops {
         user_id,
-        active_trip_ids: &active_trip_ids,
+        keep: &seen,
+        active_trips: &active_trips,
     }
     .execute(pool)
     .await?;
-    let stale_trips_deleted = db::trips::DeleteStaleTripItTrips {
-        user_id,
-        active_tripit_ids: &active_trip_ids,
-    }
-    .execute(pool)
-    .await?;
-    if stale_hops_deleted > 0 || stale_trips_deleted > 0 {
+    if removed > 0 {
         tracing::info!(
             user_id,
-            stale_hops_deleted,
-            stale_trips_deleted,
-            "removed stale tripit data",
+            removed,
+            "moved journeys missing from TripIt to the trash"
         );
     }
-
-    Ok(hops_fetched)
+    Ok((count(seen.len()), removed))
 }
 
 /// Configuration for the long-running sync worker process.
@@ -257,28 +244,14 @@ pub struct SyncWorkerConfig {
     pub vapid_private_key: Option<Vec<u8>>,
 }
 
-async fn is_enrichment_fresh(
-    pool: &SqlitePool,
-    hop_id: i64,
-    provider: &str,
-    start_date: &str,
-) -> bool {
-    let existing = (db::status_enrichments::GetByHopIdAndProvider { hop_id, provider })
+async fn is_check_pending(pool: &SqlitePool, hop_id: i64, provider: &str) -> bool {
+    (db::status_enrichments::IsCheckPending { hop_id, provider })
         .execute(pool)
-        .await;
-    let Some(Ok(Some(row))) = Some(existing) else {
-        return false;
-    };
-
-    let ttl = departure_aware_ttl(start_date);
-    let fresh = sqlx::query_scalar!(
-        "SELECT (strftime('%s', datetime('now')) - strftime('%s', ?)) < ?",
-        row.fetched_at,
-        ttl,
-    )
-    .fetch_one(pool)
-    .await;
-    matches!(fresh, Ok(1))
+        .await
+        .unwrap_or_else(|err| {
+            tracing::warn!(hop_id, provider, error = %err, "failed to read status check time");
+            false
+        })
 }
 
 /// Whether a hop's departure is close enough to "now" that live status
@@ -322,19 +295,18 @@ async fn push_status_transition(
     crate::server::push::send_to_user(&config.pool, vapid_key, user_id, &title, body, &url).await;
 }
 
+/// How long a status stays current, in seconds, given when the journey starts.
 pub(crate) fn departure_aware_ttl(start_date: &str) -> i64 {
-    let dep = start_date
+    let departure = start_date
         .get(..10)
         .and_then(|s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
-    let Some(dep) = dep else {
-        return ENRICHMENT_TTL_SECS;
+    let Some(departure) = departure else {
+        return UPCOMING_TTL_SECS;
     };
-    let today = chrono::Utc::now().date_naive();
-    let days_until = (dep - today).num_days();
-    if days_until <= 1 {
-        REALTIME_TTL_SECS
-    } else {
-        ENRICHMENT_TTL_SECS
+    match (departure - chrono::Utc::now().date_naive()).num_days() {
+        ..=-2 => PAST_TTL_SECS,
+        -1..=1 => TRAVEL_DAY_TTL_SECS,
+        _ => UPCOMING_TTL_SECS,
     }
 }
 
@@ -456,10 +428,17 @@ async fn process_sync_job(
             if let Some(ref vapid_key) = config.vapid_private_key {
                 let duration_secs =
                     std::time::Duration::from_millis(sync_result.duration_ms).as_secs_f64();
-                let body = format!(
+                let mut body = format!(
                     "Synced {} trips with {} journeys in {:.1}s",
                     sync_result.trips_fetched, sync_result.hops_fetched, duration_secs,
                 );
+                if sync_result.trips_failed > 0 {
+                    let _ = write!(
+                        body,
+                        ". {} trips could not be read",
+                        sync_result.trips_failed
+                    );
+                }
                 crate::server::push::send_to_user(
                     &config.pool,
                     vapid_key,
@@ -653,6 +632,13 @@ async fn store_flight_status_and_notify(
         );
         FlightEnrichResult::Skipped
     } else {
+        schedule_check(
+            &config.pool,
+            hop.id,
+            "airlabs",
+            departure_aware_ttl(&hop.start_date),
+        )
+        .await;
         if let Some(body) = transition {
             push_status_transition(config, user_id, hop, flight_number, &body).await;
         }
@@ -681,20 +667,12 @@ async fn enrich_single_flight_hop(
         }
     };
 
-    let flight_iata = detail.flight_detail.as_ref().map_or_else(String::new, |d| {
-        if d.flight_number.is_empty() {
-            String::new()
-        } else if d.airline.is_empty() || d.flight_number.starts_with(char::is_alphabetic) {
-            d.flight_number.clone()
-        } else {
-            format!("{}{}", d.airline, d.flight_number)
-        }
-    });
+    let flight_iata = flight_iata(&detail);
     if flight_iata.is_empty() || hop.start_date.is_empty() {
         return FlightEnrichResult::Skipped;
     }
 
-    if is_enrichment_fresh(&config.pool, hop.id, "airlabs", &hop.start_date).await {
+    if is_check_pending(&config.pool, hop.id, "airlabs").await {
         tracing::debug!(hop_id = hop.id, "airlabs enrichment still fresh, skipping");
         return FlightEnrichResult::Skipped;
     }
@@ -710,9 +688,15 @@ async fn enrich_single_flight_hop(
             tracing::debug!(
                 hop_id = hop.id,
                 flight_iata,
-                "no flight status data returned, writing sentinel",
+                "no flight status data returned, checking again later",
             );
-            write_no_data_sentinel(&config.pool, hop.id, "airlabs").await;
+            schedule_check(
+                &config.pool,
+                hop.id,
+                "airlabs",
+                departure_aware_ttl(&hop.start_date),
+            )
+            .await;
             FlightEnrichResult::Skipped
         }
         Err(FlightStatusError::RateLimited) => FlightEnrichResult::RateLimited,
@@ -723,8 +707,19 @@ async fn enrich_single_flight_hop(
                 error = %err,
                 "flight status API request failed",
             );
+            schedule_check(&config.pool, hop.id, "airlabs", FAILED_CHECK_RETRY_SECS).await;
             FlightEnrichResult::Skipped
         }
+    }
+}
+
+/// The flight number with its airline code, or empty if there is none.
+fn flight_iata(detail: &db::hops::DetailRow) -> String {
+    match &detail.flight_detail {
+        Some(d) if d.flight_number.is_empty() => String::new(),
+        Some(d) if d.flight_number.starts_with(char::is_alphabetic) => d.flight_number.clone(),
+        Some(d) => format!("{}{}", d.airline, d.flight_number),
+        None => String::new(),
     }
 }
 
@@ -820,20 +815,12 @@ async fn verify_air_hop_route(
         }
     };
 
-    let flight_iata = detail.flight_detail.as_ref().map_or_else(String::new, |d| {
-        if d.flight_number.is_empty() {
-            String::new()
-        } else if d.airline.is_empty() || d.flight_number.starts_with(char::is_alphabetic) {
-            d.flight_number.clone()
-        } else {
-            format!("{}{}", d.airline, d.flight_number)
-        }
-    });
+    let flight_iata = flight_iata(&detail);
     if flight_iata.is_empty() || hop.start_date.is_empty() {
         return RouteVerificationOutcome::Noop;
     }
 
-    if is_enrichment_fresh(&config.pool, hop.id, "opensky", &hop.start_date).await {
+    if is_check_pending(&config.pool, hop.id, "opensky").await {
         tracing::debug!(hop_id = hop.id, "opensky enrichment still fresh, skipping");
         return RouteVerificationOutcome::Noop;
     }
@@ -873,6 +860,13 @@ async fn verify_air_hop_route(
                 tracing::warn!(hop_id = hop.id, error = %err, "failed to upsert opensky route verification");
                 RouteVerificationOutcome::Noop
             } else {
+                schedule_check(
+                    &config.pool,
+                    hop.id,
+                    "opensky",
+                    departure_aware_ttl(&hop.start_date),
+                )
+                .await;
                 RouteVerificationOutcome::Verified
             }
         }
@@ -880,9 +874,15 @@ async fn verify_air_hop_route(
             tracing::debug!(
                 hop_id = hop.id,
                 flight_iata,
-                "no opensky route data found, writing sentinel",
+                "no opensky route data found, checking again later",
             );
-            write_no_data_sentinel(&config.pool, hop.id, "opensky").await;
+            schedule_check(
+                &config.pool,
+                hop.id,
+                "opensky",
+                departure_aware_ttl(&hop.start_date),
+            )
+            .await;
             RouteVerificationOutcome::Noop
         }
         Err(crate::integrations::opensky::OpenSkyError::RateLimited) => {
@@ -890,6 +890,7 @@ async fn verify_air_hop_route(
         }
         Err(err) => {
             tracing::warn!(hop_id = hop.id, flight_iata, error = %err, "opensky route verification failed");
+            schedule_check(&config.pool, hop.id, "opensky", FAILED_CHECK_RETRY_SECS).await;
             RouteVerificationOutcome::Noop
         }
     }
@@ -1004,7 +1005,7 @@ async fn enrich_single_rail_hop(
         return Some(RailEnrichResult::Skipped);
     }
 
-    if is_enrichment_fresh(&config.pool, hop.id, provider, &hop.start_date).await {
+    if is_check_pending(&config.pool, hop.id, provider).await {
         tracing::debug!(
             hop_id = hop.id,
             provider,
@@ -1086,6 +1087,13 @@ async fn store_rail_status_and_notify(
         );
         Some(RailEnrichResult::Skipped)
     } else {
+        schedule_check(
+            &config.pool,
+            hop.id,
+            provider,
+            departure_aware_ttl(&hop.start_date),
+        )
+        .await;
         if let Some(body) = transition {
             push_status_transition(config, user_id, hop, train_number, &body).await;
         }
@@ -1144,9 +1152,15 @@ async fn dispatch_and_upsert_rail_status(
             tracing::debug!(
                 hop_id = hop.id,
                 train_number,
-                "no rail status data returned, writing sentinel",
+                "no rail status data returned, checking again later",
             );
-            write_no_data_sentinel(&config.pool, hop.id, provider).await;
+            schedule_check(
+                &config.pool,
+                hop.id,
+                provider,
+                departure_aware_ttl(&hop.start_date),
+            )
+            .await;
             Some(RailEnrichResult::Skipped)
         }
         Err(crate::integrations::rail_status::RailStatusError::RateLimited) => {
@@ -1164,6 +1178,7 @@ async fn dispatch_and_upsert_rail_status(
                 error = %err,
                 "rail status API request failed",
             );
+            schedule_check(&config.pool, hop.id, provider, FAILED_CHECK_RETRY_SECS).await;
             Some(RailEnrichResult::Skipped)
         }
     }
@@ -1171,8 +1186,16 @@ async fn dispatch_and_upsert_rail_status(
 
 #[cfg(test)]
 mod tests {
-    use super::within_notify_window;
+    use super::{departure_aware_ttl, import_tripit_trips, within_notify_window};
+    use crate::{
+        db::{
+            hops::{GetAll, GetTrash, TravelType, sample_hop},
+            tests::{test_pool, test_user},
+        },
+        integrations::tripit::{FetchedTrips, Trip},
+    };
     use chrono::{Duration, Utc};
+    use sqlx::SqlitePool;
 
     fn date_offset(days: i64) -> String {
         (Utc::now().date_naive() + Duration::days(days))
@@ -1194,5 +1217,67 @@ mod tests {
         assert!(!within_notify_window(&date_offset(-3)));
         assert!(!within_notify_window("not-a-date"));
         assert!(!within_notify_window(""));
+    }
+
+    fn trip(id: &str, origin: &str) -> Trip {
+        let hop = sample_hop(TravelType::Air, origin, "JFK", "2024-01-01", "2024-01-01");
+        Trip {
+            id: id.to_string(),
+            display_name: format!("Trip {id}"),
+            hops: vec![hop],
+        }
+    }
+
+    async fn origins(pool: &SqlitePool, user_id: i64) -> Vec<String> {
+        let hops = GetAll {
+            user_id,
+            travel_type_filter: None,
+        }
+        .execute(pool)
+        .await
+        .expect("fetch failed");
+        hops.into_iter().map(|h| h.origin_name).collect()
+    }
+
+    #[tokio::test]
+    async fn journeys_are_only_removed_after_a_complete_fetch() {
+        let pool = test_pool().await;
+        let user_id = test_user(&pool, "alice").await;
+        let both = FetchedTrips {
+            trips: vec![trip("1", "LHR"), trip("2", "DUB")],
+            failed: vec![],
+            listed: 2,
+        };
+        let synced = import_tripit_trips(&pool, user_id, &both).await;
+        assert_eq!(synced.expect("sync failed"), (2, 0));
+
+        let second_failed = FetchedTrips {
+            trips: vec![trip("1", "LHR")],
+            failed: vec!["2".to_string()],
+            listed: 2,
+        };
+        let synced = import_tripit_trips(&pool, user_id, &second_failed).await;
+        assert_eq!(synced.expect("sync failed"), (1, 0));
+        let nothing_listed = FetchedTrips::default();
+        let synced = import_tripit_trips(&pool, user_id, &nothing_listed).await;
+        assert_eq!(synced.expect("sync failed"), (0, 0));
+        assert_eq!(origins(&pool, user_id).await.len(), 2);
+
+        let second_gone = FetchedTrips {
+            trips: vec![trip("1", "LHR")],
+            failed: vec![],
+            listed: 1,
+        };
+        let synced = import_tripit_trips(&pool, user_id, &second_gone).await;
+        assert_eq!(synced.expect("sync failed"), (1, 1));
+        assert_eq!(origins(&pool, user_id).await, vec!["LHR"]);
+        let trash = GetTrash { user_id }.execute(&pool).await;
+        assert_eq!(trash.expect("trash failed").len(), 1);
+    }
+
+    #[test]
+    fn a_past_journey_is_not_checked_every_few_hours() {
+        assert!(departure_aware_ttl(&date_offset(-10)) > departure_aware_ttl(&date_offset(10)));
+        assert!(departure_aware_ttl(&date_offset(0)) < departure_aware_ttl(&date_offset(10)));
     }
 }

@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n                   last_sync_at,\n                   last_modified_since,\n                   sync_status,\n                   trips_fetched,\n                   hops_fetched,\n                   trips_failed,\n                   hops_removed\n               FROM sync_state\n               WHERE user_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "last_sync_at",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sync_state",
+            "name": "last_sync_at"
+          }
+        }
+      },
+      {
+        "name": "last_modified_since",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sync_state",
+            "name": "last_modified_since"
+          }
+        }
+      },
+      {
+        "name": "sync_status",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sync_state",
+            "name": "sync_status"
+          }
+        }
+      },
+      {
+        "name": "trips_fetched",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sync_state",
+            "name": "trips_fetched"
+          }
+        }
+      },
+      {
+        "name": "hops_fetched",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sync_state",
+            "name": "hops_fetched"
+          }
+        }
+      },
+      {
+        "name": "trips_failed",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sync_state",
+            "name": "trips_failed"
+          }
+        }
+      },
+      {
+        "name": "hops_removed",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sync_state",
+            "name": "hops_removed"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "524c13a5d9b64269a350e1559817896a7c024c61509325dfcfcc864e18a870f5"
+}

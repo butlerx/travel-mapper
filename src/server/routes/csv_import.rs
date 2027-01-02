@@ -14,6 +14,7 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
+use std::fmt::Write as _;
 
 const QUERY_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
@@ -24,13 +25,72 @@ const QUERY_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
 /// JSON response after importing a CSV file.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ImportResponse {
+    /// Flights that were new.
     pub imported: u64,
+    /// Flights already in the travel history, filled in where they were blank.
+    pub matched: u64,
+    /// Rows that could not be imported.
+    pub skipped: Vec<SkippedRowResponse>,
+    /// Whether this was only a preview, with nothing saved.
+    pub dry_run: bool,
+}
+
+/// A row left out of an import.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SkippedRowResponse {
+    /// Position among the file's flights, from 1.
+    pub row: usize,
+    pub reason: String,
+}
+
+impl ImportResponse {
+    fn new(import: db::hops::CsvImport, dry_run: bool) -> Self {
+        Self {
+            imported: import.created,
+            matched: import.matched,
+            skipped: import
+                .skipped
+                .into_iter()
+                .map(|s| SkippedRowResponse {
+                    row: s.row,
+                    reason: s.reason,
+                })
+                .collect(),
+            dry_run,
+        }
+    }
+
+    /// One sentence for the settings page.
+    fn summary(&self) -> String {
+        let verb = if self.dry_run {
+            "Would import"
+        } else {
+            "Imported"
+        };
+        let mut text = format!(
+            "{verb} {} new flights; {} were already there",
+            self.imported, self.matched
+        );
+        if let Some(first) = self.skipped.first() {
+            let _ = write!(
+                text,
+                "; skipped {} (row {}: {})",
+                self.skipped.len(),
+                first.row,
+                first.reason
+            );
+        }
+        text
+    }
 }
 
 /// Query parameters for CSV import format override.
 #[derive(Debug, Deserialize, Default)]
 pub struct ImportParams {
     pub format: Option<String>,
+    /// Report what would happen without saving anything.
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 fn parse_format_param(s: &str) -> Option<ImportFormat> {
@@ -43,10 +103,20 @@ fn parse_format_param(s: &str) -> Option<ImportFormat> {
     }
 }
 
-async fn do_import(pool: &SqlitePool, user_id: i64, rows: &[GenericRow]) -> Result<u64, AppError> {
-    Ok((db::hops::CreateFromCsv { user_id, rows })
-        .execute(pool)
-        .await?)
+async fn do_import(
+    pool: &SqlitePool,
+    user_id: i64,
+    rows: &[GenericRow],
+    dry_run: bool,
+) -> Result<ImportResponse, AppError> {
+    let import = db::hops::CreateFromCsv {
+        user_id,
+        rows,
+        dry_run,
+    }
+    .execute(pool)
+    .await?;
+    Ok(ImportResponse::new(import, dry_run))
 }
 
 fn encode_query_value(s: &str) -> String {
@@ -73,9 +143,9 @@ pub async fn handler(
         .is_some_and(|ct| ct.starts_with("multipart/form-data"));
 
     if is_multipart {
-        handle_multipart(state, auth, format_override, request).await
+        handle_multipart(state, auth, format_override, params.dry_run, request).await
     } else {
-        handle_raw_csv(state, auth, format_override, request).await
+        handle_raw_csv(state, auth, format_override, params.dry_run, request).await
     }
 }
 
@@ -83,9 +153,10 @@ async fn handle_raw_csv(
     state: AppState,
     auth: AuthUser,
     format_override: Option<ImportFormat>,
+    dry_run: bool,
     request: axum::http::Request<Body>,
 ) -> Response {
-    match handle_raw_csv_inner(state, auth, format_override, request).await {
+    match handle_raw_csv_inner(state, auth, format_override, dry_run, request).await {
         Ok(resp) => resp,
         Err(err) => err.into_response(),
     }
@@ -95,18 +166,20 @@ async fn handle_raw_csv_inner(
     state: AppState,
     auth: AuthUser,
     format_override: Option<ImportFormat>,
+    dry_run: bool,
     request: axum::http::Request<Body>,
 ) -> Result<Response, AppError> {
     let bytes = axum::body::to_bytes(request.into_body(), 50 * 1024 * 1024).await?;
     let rows = generic_csv::parse_csv(bytes.as_ref(), format_override)?;
-    let imported = do_import(&state.db, auth.user_id, &rows).await?;
-    Ok((StatusCode::OK, Json(ImportResponse { imported })).into_response())
+    let response = do_import(&state.db, auth.user_id, &rows, dry_run).await?;
+    Ok((StatusCode::OK, Json(response)).into_response())
 }
 
 async fn handle_multipart(
     state: AppState,
     auth: AuthUser,
     format_override: Option<ImportFormat>,
+    dry_run: bool,
     request: axum::http::Request<Body>,
 ) -> Response {
     let mut multipart = match Multipart::from_request(request, &()).await {
@@ -116,6 +189,7 @@ async fn handle_multipart(
 
     let mut format_from_field = format_override;
     let mut csv_bytes = None;
+    let mut dry_run = dry_run;
 
     loop {
         match multipart.next_field().await {
@@ -129,6 +203,7 @@ async fn handle_multipart(
                             format_from_field = parse_format_param(&val);
                         }
                     }
+                    "dry_run" => dry_run = true,
                     "file" => {
                         csv_bytes = match field.bytes().await {
                             Ok(b) => Some(b),
@@ -156,8 +231,12 @@ async fn handle_multipart(
         Err(err) => return redirect_settings_error(&format!("invalid CSV: {err}")),
     };
 
-    match do_import(&state.db, auth.user_id, &rows).await {
-        Ok(imported) => Redirect::to(&format!("/settings?csv={imported}")).into_response(),
+    match do_import(&state.db, auth.user_id, &rows, dry_run).await {
+        Ok(response) => Redirect::to(&format!(
+            "/settings?csv={}",
+            encode_query_value(&response.summary())
+        ))
+        .into_response(),
         Err(err) => redirect_settings_error(&err.to_string()),
     }
 }

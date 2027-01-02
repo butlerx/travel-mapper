@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS(\n                   SELECT 1 FROM status_enrichments\n                   WHERE hop_id = ? AND provider = ? AND next_check_at > datetime('now')\n               ) as \"pending!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "pending!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4165598aa7043041ec0a54f34038a9fe8bb9bc220da458ac676e586090495b07"
+}

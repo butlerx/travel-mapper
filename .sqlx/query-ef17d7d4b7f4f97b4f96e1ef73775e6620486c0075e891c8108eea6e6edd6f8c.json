@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE sync_state\n               SET\n                   last_sync_at = ?,\n                   last_modified_since = ?,\n                   sync_status = ?,\n                   trips_fetched = ?,\n                   hops_fetched = ?,\n                   trips_failed = ?,\n                   hops_removed = ?\n               WHERE user_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "ef17d7d4b7f4f97b4f96e1ef73775e6620486c0075e891c8108eea6e6edd6f8c"
+}
