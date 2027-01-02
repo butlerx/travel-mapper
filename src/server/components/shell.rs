@@ -1,3 +1,4 @@
+use crate::server::routes::static_assets::asset_url;
 use crate::server::{APP_NAME, THEME_COLOR};
 use leptos::prelude::*;
 
@@ -21,14 +22,14 @@ pub fn Shell(
                 <meta name="apple-mobile-web-app-capable" content="yes" />
                 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
                 <title>{format!("{title} — {APP_NAME}")}</title>
-                <link rel="icon" type="image/svg+xml" href="/static/icons/logo.svg" />
-                <link rel="apple-touch-icon" href="/static/logo.svg" />
+                <link rel="icon" type="image/svg+xml" href=asset_url("icons/logo.svg") />
+                <link rel="apple-touch-icon" href=asset_url("icons/logo.svg") />
                 <link rel="manifest" href="/manifest.json" />
-                <link rel="stylesheet" href="/static/style.css" />
+                <link rel="stylesheet" href=asset_url("style.css") />
                 {og_meta.map(|m| view! { <div class="hidden" inner_html=m /> })}
-                <script defer src="/static/nav.js"></script>
-                <script defer src="/static/auto-submit.js"></script>
-                <script defer src="/static/sw-register.js"></script>
+                <script defer src=asset_url("js/nav.js")></script>
+                <script defer src=asset_url("js/auto-submit.js")></script>
+                <script defer src=asset_url("js/sw-register.js")></script>
             </head>
             <body class=class>
                 {children()}

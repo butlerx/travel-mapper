@@ -322,3 +322,17 @@
 .maplibregl-ctrl-attrib a {
   color: var(--color-text-secondary) !important;
 }
+
+.map-notice {
+  position: absolute;
+  bottom: 2rem;
+  left: 50%;
+  z-index: 2;
+  margin: 0;
+  padding: 0.5rem 1rem;
+  transform: translateX(-50%);
+  border-radius: var(--radius-sm, 6px);
+  background: rgb(10 14 26 / 85%);
+  color: #fff;
+  font-size: 0.875rem;
+}

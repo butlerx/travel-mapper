@@ -1,3 +1,5 @@
+use crate::server::components::MapAssets;
+use crate::server::routes::static_assets::asset_url;
 use crate::{
     db::{hops::DetailRow, status_enrichments},
     server::{components::Shell, routes::journeys::JourneyTravelType},
@@ -117,13 +119,8 @@ fn SharedJourneyPage(
                     data-type=journey.travel_type.to_string()
                 ></div>
 
-                <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css" crossorigin="" />
-                <script src="https://unpkg.com/pmtiles@3/dist/pmtiles.js"></script>
-                <script src="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js"></script>
-                <script src="https://unpkg.com/@protomaps/basemaps@5/dist/basemaps.js"></script>
-                <script type="module" src="/static/map-core.js"></script>
-                <script type="module" src="/static/journey-map.js"></script>
-                <script type="module" src="/static/shared-journey-poll.js"></script>
+                <MapAssets script="js/journey-map.js" />
+                <script type="module" src=asset_url("js/shared-journey-poll.js")></script>
             </main>
         </Shell>
     }

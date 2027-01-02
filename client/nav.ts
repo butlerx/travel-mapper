@@ -29,3 +29,21 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 });
+
+// Show the plain travel icon when a carrier logo does not load
+function useFallback(img: HTMLImageElement) {
+  const fallback = img.dataset.fallback;
+  if (!fallback) return;
+  delete img.dataset.fallback;
+  img.src = fallback;
+}
+document.addEventListener(
+  'error',
+  (e: Event) => {
+    if (e.target instanceof HTMLImageElement) useFallback(e.target);
+  },
+  true,
+);
+for (const img of document.querySelectorAll<HTMLImageElement>('img[data-fallback]')) {
+  if (img.complete && img.naturalWidth === 0) useFallback(img);
+}

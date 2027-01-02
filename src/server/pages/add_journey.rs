@@ -1,3 +1,4 @@
+use crate::server::routes::static_assets::asset_url;
 use crate::server::{
     AppState,
     components::{NavBar, Shell},
@@ -217,7 +218,7 @@ fn AddHop(
                     </form>
                 </section>
 
-                <script type="module" src="/static/add-journey.js"></script>
+                <script type="module" src=asset_url("js/add-journey.js")></script>
             </main>
         </Shell>
     }

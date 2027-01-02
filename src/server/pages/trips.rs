@@ -1,4 +1,5 @@
 use super::FormFeedback;
+use crate::server::routes::static_assets::asset_url;
 use crate::server::{
     components::{NavBar, Shell},
     routes::trips::{TripResponse, TripSort},
@@ -176,8 +177,8 @@ fn TripsPage(
                     </form>
                 </section>
 
-                <script src="/static/auto-submit.js" defer></script>
-                <script src="/static/edit-panel.js" defer></script>
+                <script src=asset_url("js/auto-submit.js") defer></script>
+                <script src=asset_url("js/edit-panel.js") defer></script>
             </main>
         </Shell>
     }

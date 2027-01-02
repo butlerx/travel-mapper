@@ -54,6 +54,11 @@ pub struct Args {
     #[arg(long, env = "ATTACHMENTS_PATH")]
     storage_path: Option<PathBuf>,
 
+    /// Directory made by `mise run basemap:build`. A relative path is looked up
+    /// in the working directory, then beside the binary.
+    #[arg(long, env = "BASEMAP_DIR", default_value = "basemap")]
+    basemap_dir: PathBuf,
+
     #[arg(long, env = "SMTP_HOST")]
     smtp_host: Option<String>,
 
@@ -89,6 +94,20 @@ pub enum Error {
 
     #[error("failed to initialize Prometheus metrics exporter: {0}")]
     Metrics(#[from] metrics_exporter_prometheus::BuildError),
+}
+
+fn find_basemap(dir: PathBuf) -> PathBuf {
+    let beside_binary = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join(&dir)));
+    let found = [Some(dir.clone()), beside_binary]
+        .into_iter()
+        .flatten()
+        .find(|candidate| candidate.join("basemap.pmtiles").is_file());
+    found.unwrap_or_else(|| {
+        tracing::warn!(dir = %dir.display(), "no basemap found, maps will only show country shapes");
+        dir
+    })
 }
 
 /// Start the web server, binding to the configured address and serving all routes.
@@ -154,6 +173,7 @@ pub async fn run(args: Args) -> Result<(), Error> {
         db_ris_api_key: args.db_ris_api_key,
         db_ris_client_id: args.db_ris_client_id,
         transitland_api_key: args.transitland_api_key,
+        basemap_dir: find_basemap(args.basemap_dir),
         storage_path: args.storage_path,
         smtp_config,
         vapid_private_key,

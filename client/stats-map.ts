@@ -1,8 +1,6 @@
-import { createMap, escapeHtml } from './map-core';
-import { country_alpha2, visit_color } from '/static/wasm/map_wasm.js';
-
-declare const maplibregl: any;
-declare const topojson: any;
+import { countries } from './countries';
+import { createMap, escapeHtml, showMapNotice } from './map-core';
+import { country_alpha2, visit_color } from '../static/wasm/map_wasm.js';
 
 const counts: Record<string, number> = JSON.parse(document.getElementById('country-counts')?.textContent || '{}');
 const mapEl = document.getElementById('stats-map');
@@ -29,11 +27,9 @@ if (mapEl && Object.keys(counts).length > 0) {
       .join('');
   mapEl.appendChild(legendEl);
 
-  map.on('load', async () => {
+  map.on('load', () => {
     try {
-      const r = await fetch('https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json');
-      const topo = await r.json();
-      const geo = topojson.feature(topo, topo.objects.countries);
+      const geo = countries();
 
       geo.features.forEach((f: any) => {
         const id = f.id || f.properties?.id;
@@ -105,6 +101,9 @@ if (mapEl && Object.keys(counts).length > 0) {
         map.getCanvas().style.cursor = '';
         map.setPaintProperty('countries-outline', 'line-width', ['case', ['>', ['get', 'visit_count'], 0], 0.8, 0]);
       });
-    } catch {}
+    } catch (err) {
+      console.error('country map failed', err);
+      showMapNotice(map, 'The country map could not be drawn.');
+    }
   });
 }

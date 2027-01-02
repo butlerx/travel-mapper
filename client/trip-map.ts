@@ -1,9 +1,7 @@
-import { createMap, arcPoints, typeColors } from './map-core';
-
-declare const maplibregl: any;
+import { arcPoints, boundsOf, createMap, typeColors } from './map-core';
 
 const el = document.getElementById('trip-map');
-if (el && typeof maplibregl !== 'undefined') {
+if (el) {
   const legs: { oLat: number; oLng: number; dLat: number; dLng: number; type?: string }[] = JSON.parse(
     el.dataset.legs || '[]',
   );
@@ -66,12 +64,7 @@ if (el && typeof maplibregl !== 'undefined') {
         },
       });
 
-      const bounds = new maplibregl.LngLatBounds();
-      for (const leg of legs) {
-        bounds.extend([leg.oLng, leg.oLat]);
-        bounds.extend([leg.dLng, leg.dLat]);
-      }
-      map.fitBounds(bounds, { padding: 60 });
+      map.fitBounds(boundsOf(lineFeatures.map((f) => f.geometry.coordinates)), { padding: 60 });
     });
   }
 }

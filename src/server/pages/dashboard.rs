@@ -1,3 +1,4 @@
+use crate::server::components::MapAssets;
 use crate::{
     db,
     server::{
@@ -229,13 +230,8 @@ fn DashboardPage(
                         </div>
                         <aside id="journey-sidebar" class="journey-sidebar"></aside>
                     </div>
-                    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css" crossorigin="" />
-                    <script src="https://unpkg.com/pmtiles@3/dist/pmtiles.js"></script>
-                    <script src="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js"></script>
-                    <script src="https://unpkg.com/@protomaps/basemaps@5/dist/basemaps.js"></script>
                     <script type="application/json" id="initial-journeys" inner_html=journeys_json></script>
-                    <script type="module" src="/static/map-core.js"></script>
-                    <script type="module" src="/static/map.js"></script>
+                    <MapAssets script="js/map.js" />
                 }.into_any()
             } else {
                 view! {
@@ -338,7 +334,7 @@ mod tests {
         assert!(body.contains("id=\"filter-date-from\""));
         assert!(body.contains("map-legend"));
         assert!(body.contains("id=\"initial-journeys\""));
-        assert!(body.contains("/static/map.js"));
+        assert!(body.contains("/static/js/map.js"));
         // Slim header: four headline cards inline, the rest behind disclosures.
         assert!(body.contains("stats-overview-compact"));
         assert!(body.contains("More stats"));

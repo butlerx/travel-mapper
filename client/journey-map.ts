@@ -1,9 +1,7 @@
-import { createMap, arcPoints, typeColors } from './map-core';
-
-declare const maplibregl: any;
+import { arcPoints, boundsOf, createMap, typeColors } from './map-core';
 
 const el = document.getElementById('journey-map');
-if (el && typeof maplibregl !== 'undefined') {
+if (el) {
   const oLat = parseFloat(el.dataset.originLat || '');
   const oLng = parseFloat(el.dataset.originLng || '');
   const dLat = parseFloat(el.dataset.destLat || '');
@@ -58,7 +56,7 @@ if (el && typeof maplibregl !== 'undefined') {
           'circle-stroke-color': '#fff',
         },
       });
-      map.fitBounds(new maplibregl.LngLatBounds([oLng, oLat], [dLng, dLat]), { padding: 60 });
+      map.fitBounds(boundsOf([points]), { padding: 60 });
     });
   }
 }

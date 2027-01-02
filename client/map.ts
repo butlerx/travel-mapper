@@ -1,7 +1,6 @@
-import { createMap, cssVar } from './map-core';
-import { compute_routes, journey_sidebar_html, route_popup_html, city_popup_html } from '/static/wasm/map_wasm.js';
-
-declare const maplibregl: any;
+import maplibregl from 'maplibre-gl';
+import { boundsOf, createMap, cssVar } from './map-core';
+import { compute_routes, journey_sidebar_html, route_popup_html, city_popup_html } from '../static/wasm/map_wasm.js';
 
 interface HopResponse {
   id: number;
@@ -30,18 +29,11 @@ function renderJourneys(journeys: HopResponse[]) {
   const data = JSON.parse(compute_routes(JSON.stringify(journeys)));
   routeIndexJson = JSON.stringify(data.route_index || {});
 
-  const bounds = new maplibregl.LngLatBounds();
-  for (const f of data.arc_features.features) {
-    const coords = f.geometry.coordinates;
-    if (coords.length > 0) {
-      bounds.extend(coords[0]);
-      bounds.extend(coords[coords.length - 1]);
-    }
-  }
+  const bounds = boundsOf(data.arc_features.features.map((f: any) => f.geometry.coordinates));
 
   if (map.getSource('routes')) {
-    map.getSource('routes').setData(data.arc_features);
-    map.getSource('cities').setData(data.city_features);
+    (map.getSource('routes') as maplibregl.GeoJSONSource).setData(data.arc_features);
+    (map.getSource('cities') as maplibregl.GeoJSONSource).setData(data.city_features);
   } else {
     map.addSource('routes', { type: 'geojson', data: data.arc_features });
     map.addLayer({

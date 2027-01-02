@@ -32,3 +32,14 @@ updates:
     open-pull-requests-limit: 10
     cooldown:
       default-days: 7
+
+  - package-ecosystem: 'npm'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: 'deps'
+      include: 'scope'
+    cooldown:
+      default-days: 7

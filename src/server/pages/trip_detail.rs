@@ -1,4 +1,6 @@
 use super::FormFeedback;
+use crate::server::components::MapAssets;
+use crate::server::routes::static_assets::asset_url;
 use crate::{
     db,
     server::{
@@ -258,14 +260,9 @@ fn TripDetailPage(
                     >"Delete Trip"</button>
                 </section>
 
-                <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css" crossorigin="" />
-                <script src="https://unpkg.com/pmtiles@3/dist/pmtiles.js"></script>
-                <script src="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js"></script>
-                <script src="https://unpkg.com/@protomaps/basemaps@5/dist/basemaps.js"></script>
-                <script type="module" src="/static/map-core.js"></script>
-                <script type="module" src="/static/trip-map.js"></script>
-                <script src="/static/edit-panel.js" defer></script>
-                <script src="/static/trip-detail.js" defer></script>
+                <MapAssets script="js/trip-map.js" />
+                <script src=asset_url("js/edit-panel.js") defer></script>
+                <script src=asset_url("js/trip-detail.js") defer></script>
             </main>
         </Shell>
     }

@@ -1,3 +1,4 @@
+use crate::server::routes::static_assets::asset_url;
 use crate::{
     db,
     server::{
@@ -172,7 +173,7 @@ fn UpcomingPage(today: String, journeys: Vec<JourneyResponse>) -> impl IntoView 
                         </section>
                     }.into_any()
                 }}
-                <script type="module" src="/static/upcoming-poll.js"></script>
+                <script type="module" src=asset_url("js/upcoming-poll.js")></script>
             </main>
         </Shell>
     }
@@ -267,7 +268,7 @@ mod tests {
         assert!(body.contains("Upcoming Journeys"));
         assert!(body.contains("NRT"), "future journey should be listed");
         assert!(!body.contains("JFK"), "past journey should be excluded");
-        assert!(body.contains("/static/upcoming-poll.js"));
+        assert!(body.contains("/static/js/upcoming-poll.js"));
     }
 
     #[tokio::test]

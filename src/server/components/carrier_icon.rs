@@ -1,12 +1,13 @@
+use crate::server::routes::static_assets::asset_url;
 use leptos::prelude::*;
 
-const fn fallback_icon(travel_type: &str) -> &str {
-    match travel_type.as_bytes() {
-        b"air" => "/static/icons/plane.svg",
-        b"rail" => "/static/icons/train.svg",
-        b"boat" => "/static/icons/boat.svg",
-        _ => "/static/icons/transport.svg",
-    }
+fn fallback_icon(travel_type: &str) -> String {
+    asset_url(match travel_type {
+        "air" => "icons/plane.svg",
+        "rail" => "icons/train.svg",
+        "boat" => "icons/boat.svg",
+        _ => "icons/transport.svg",
+    })
 }
 
 /// Maps a carrier name (lowercased) to its website domain for logo lookup.
@@ -121,7 +122,7 @@ fn carrier_domain(carrier: &str) -> Option<&'static str> {
 
 fn carrier_icon_url(carrier: &str, travel_type: &str) -> String {
     if carrier.is_empty() {
-        return fallback_icon(travel_type).to_owned();
+        return fallback_icon(travel_type);
     }
 
     let lower = carrier.to_lowercase();
@@ -129,7 +130,7 @@ fn carrier_icon_url(carrier: &str, travel_type: &str) -> String {
         return format!("https://www.google.com/s2/favicons?domain={domain}&sz=64");
     }
 
-    fallback_icon(travel_type).to_owned()
+    fallback_icon(travel_type)
 }
 
 /// Displays a carrier logo for a travel journey.
@@ -143,16 +144,13 @@ pub fn CarrierIcon(
     #[prop(into)] travel_type: String,
     #[prop(default = 24)] size: u32,
 ) -> impl IntoView {
-    let fallback = fallback_icon(&travel_type).to_owned();
+    let fallback = fallback_icon(&travel_type);
     let src = carrier_icon_url(&carrier, &travel_type);
     let is_cdn = src != fallback;
 
     let size_str = size.to_string();
-    let onerror = if is_cdn {
-        format!("this.onerror=null;this.src='{fallback}'")
-    } else {
-        String::new()
-    };
+    // client/nav.ts swaps this in if the logo does not load.
+    let fallback = is_cdn.then_some(fallback);
     let alt = if carrier.is_empty() {
         travel_type.clone()
     } else {
@@ -166,7 +164,7 @@ pub fn CarrierIcon(
             alt=alt
             width=size_str.clone()
             height=size_str
-            onerror=onerror
+            data-fallback=fallback
             loading="lazy"
         />
     }

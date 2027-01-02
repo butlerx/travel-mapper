@@ -1,3 +1,4 @@
+use crate::server::routes::static_assets::asset_url;
 use leptos::prelude::*;
 
 fn configured_section(vapid_key: String) -> AnyView {
@@ -10,7 +11,7 @@ fn configured_section(vapid_key: String) -> AnyView {
                 "Enable Push Notifications"
             </button>
             <p id="push-status" class="mt-sm">"Checking push notification status..."</p>
-            <script defer src="/static/push.js"></script>
+            <script defer src=asset_url("js/push.js")></script>
         </section>
     }
     .into_any()

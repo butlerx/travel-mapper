@@ -12,7 +12,10 @@ use axum::{
 use leptos::prelude::LeptosOptions;
 use sqlx::SqlitePool;
 use std::{path::PathBuf, sync::Arc};
-use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
+use tower_http::{
+    request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
+    services::ServeDir,
+};
 use tower_telemetry::{
     HealthcheckFilter, HttpMetricsLayer, OtelTraceLayer, PropagatingSpanDecorator,
 };
@@ -56,6 +59,8 @@ pub struct AppState {
     pub transitland_api_key: Option<String>,
     /// Filesystem directory for attachment storage. `None` disables uploads.
     pub storage_path: Option<PathBuf>,
+    /// Directory with the basemap tiles, fonts and icons the maps load.
+    pub basemap_dir: PathBuf,
     /// Optional SMTP config for sending verification emails.
     pub smtp_config: Option<SmtpConfig>,
     /// PEM-encoded VAPID private key for Web Push. `None` disables push notifications.
@@ -75,6 +80,7 @@ pub fn create_router(state: AppState) -> Router {
     pages::page_routes()
         .merge(routes::api_routes())
         .nest("/static", routes::static_assets::routes())
+        .nest_service("/basemap", ServeDir::new(&state.basemap_dir))
         .route("/manifest.json", get(routes::static_assets::serve_manifest))
         .route("/sw.js", get(routes::static_assets::serve_sw))
         .route("/auth/verify-email", get(routes::verify_email::handler))

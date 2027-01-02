@@ -1,23 +1,9 @@
-// Service Worker for Travel Export PWA
+// Service Worker for Travel Mapper PWA
 'use strict';
 
-const CACHE_VERSION = 'v2';
-const STATIC_CACHE = `travel-static-${CACHE_VERSION}`;
-
-const PRECACHE_URLS = [
-  '/static/style.css',
-  '/static/map.js',
-  '/static/stats-map.js',
-  '/static/nav.js',
-  '/static/add-journey.js',
-  '/static/journey-map.js',
-  '/static/icons/logo.svg',
-  '/static/icons/plane.svg',
-  '/static/icons/train.svg',
-  '/static/icons/boat.svg',
-  '/static/icons/transport.svg',
-  '/manifest.json',
-];
+// The server fills these in, so each build gets its own cache.
+const STATIC_CACHE = 'travel-static-__BUILD__';
+const PRECACHE_URLS = ['__PRECACHE__'];
 
 // Install: precache static assets
 self.addEventListener('install', (event) => {
@@ -41,7 +27,7 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Fetch: cache-first for static assets, network-first for everything else
+// Fetch: serve this build's assets from the cache; pages always come from the server
 self.addEventListener('fetch', (event) => {
   const { request } = event;
 
@@ -50,8 +36,9 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Cache-first for static assets and manifest
-  if (url.pathname.startsWith('/static/') || url.pathname === '/manifest.json') {
+  // An address with a hash in it always means the same file.
+  const isVersioned = url.searchParams.has('v') || url.pathname.startsWith('/static/js/chunks/');
+  if (url.origin === self.location.origin && url.pathname.startsWith('/static/') && isVersioned) {
     event.respondWith(
       caches.match(request).then(
         (cached) =>
@@ -65,11 +52,7 @@ self.addEventListener('fetch', (event) => {
           }),
       ),
     );
-    return;
   }
-
-  // Network-first for pages and API
-  event.respondWith(fetch(request).catch(() => caches.match(request)));
 });
 
 // Push: show notification from server
@@ -78,8 +61,8 @@ self.addEventListener('push', (event) => {
   const title = data.title || 'Travel Mapper';
   const options = {
     body: data.body || '',
-    icon: '/static/logo.svg',
-    badge: '/static/logo.svg',
+    icon: '/static/icons/logo.svg',
+    badge: '/static/icons/logo.svg',
     data: { url: data.url || '/' },
   };
   event.waitUntil(self.registration.showNotification(title, options));
@@ -92,7 +75,7 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
       for (const client of windowClients) {
-        if (client.url.includes(url) && 'focus' in client) {
+        if (new URL(client.url).pathname === new URL(url, self.location.origin).pathname && 'focus' in client) {
           return client.focus();
         }
       }

@@ -699,6 +699,7 @@ This requires a live database with up-to-date migrations. The generated
 | `TRIPIT_CONSUMER_SECRET`   | Yes      | —                    | TripIt API OAuth consumer secret                                  |
 | `ENCRYPTION_KEY`           | Yes      | —                    | 32-byte hex key (64 hex chars) for AES-256-GCM encryption         |
 | `DATABASE_URL`             | No       | `sqlite:travel.db`   | SQLite database URL                                               |
+| `BASEMAP_DIR`              | No       | `basemap/` beside the binary | Map background files made by `mise run basemap:build` |
 | `PORT`                     | No       | `3000`               | Server bind port                                                  |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | No    | `http://localhost:4317` | OTLP/gRPC collector for traces                                  |
 | `METRICS_PROMETHEUS_ENDPOINT` | No     | `127.0.0.1:9000`    | Prometheus scrape listener (keep off the public interface)        |

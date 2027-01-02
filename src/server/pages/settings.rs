@@ -18,6 +18,7 @@ mod share_section;
 /// `TripIt` connection and sync status section.
 mod tripit_section;
 
+use crate::server::routes::static_assets::asset_url;
 use crate::{
     db,
     server::components::{NavBar, Shell},
@@ -204,7 +205,7 @@ fn Settings(
                     <PushSection vapid_public_key=vapid_public_key />
                 </div>
 
-                <script defer src="/static/settings-copy.js"></script>
+                <script defer src=asset_url("js/settings-copy.js")></script>
             </main>
         </Shell>
     }

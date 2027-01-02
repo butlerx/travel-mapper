@@ -1,3 +1,4 @@
+use crate::server::components::MapAssets;
 use crate::server::components::{
     format_utils::{format_distance, format_year_range},
     overview_cards::OverviewCards,
@@ -427,14 +428,8 @@ fn StatsPage(stats: DetailedStats) -> impl IntoView {
                             <h3 class="stats-section-title">"Country Map"</h3>
                             <div id="stats-map"></div>
                         </section>
-                        <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css" crossorigin="" />
-                        <script src="https://unpkg.com/pmtiles@3/dist/pmtiles.js"></script>
-                        <script src="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js"></script>
-                        <script src="https://unpkg.com/@protomaps/basemaps@5/dist/basemaps.js"></script>
                         <script type="application/json" id="country-counts" inner_html=country_counts_json></script>
-                        <script type="module" src="/static/map-core.js"></script>
-                        <script type="module" src="/static/stats-map.js"></script>
-                        <script type="module" src="/static/stats-map.js"></script>
+                        <MapAssets script="js/stats-map.js" />
                     </main>
                 }.into_any()
             } else {
@@ -558,14 +553,8 @@ fn ShareStatsPage(stats: DetailedStats, token: String) -> impl IntoView {
                             <h3 class="stats-section-title">"Country Map"</h3>
                             <div id="stats-map"></div>
                         </section>
-                        <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css" crossorigin="" />
-                        <script src="https://unpkg.com/pmtiles@3/dist/pmtiles.js"></script>
-                        <script src="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js"></script>
-                        <script src="https://unpkg.com/@protomaps/basemaps@5/dist/basemaps.js"></script>
                         <script type="application/json" id="country-counts" inner_html=country_counts_json></script>
-                        <script type="module" src="/static/map-core.js"></script>
-                        <script type="module" src="/static/stats-map.js"></script>
-                        <script type="module" src="/static/stats-map.js"></script>
+                        <MapAssets script="js/stats-map.js" />
                     </main>
                 }.into_any()
             } else {

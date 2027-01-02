@@ -1,3 +1,4 @@
+use crate::server::routes::static_assets::asset_url;
 use crate::server::{AppState, components::Shell};
 use axum::{
     extract::State,
@@ -23,7 +24,7 @@ fn Landing(show_register: bool) -> impl IntoView {
         <Shell title="Travel Mapper".to_owned() body_class="landing-layout">
             <main class="landing-page">
                 <section class="landing-hero">
-                    <img class="landing-hero-logo" src="/static/icons/logo.svg" alt="" width="32" height="32" />
+                    <img class="landing-hero-logo" src=asset_url("icons/logo.svg") alt="" width="32" height="32" />
                     <div class="landing-hero-badge">{"\u{1F30D}"}" Every journey. Every route. One map."</div>
                     <h1 class="landing-hero-title">"Your Travel Story, Visualised"</h1>
                     <p class="landing-hero-subtitle">"Import your trips from TripIt or CSV and see every journey mapped, measured, and beautifully presented \u{2014} air, rail, boat, and more."</p>

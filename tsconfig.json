@@ -8,9 +8,7 @@
     "skipLibCheck": true,
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
-    "paths": {
-      "/static/wasm/map_wasm.js": ["./static/wasm/map_wasm.d.ts"]
-    }
+    "resolveJsonModule": true
   },
   "include": ["client/**/*.ts"],
   "exclude": ["static/wasm"]

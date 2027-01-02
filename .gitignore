@@ -21,3 +21,11 @@ target/
 
 # Generated JS (built from client/*.ts via esbuild)
 static/js/*.js
+static/js/*.css
+static/js/chunks/
+
+# npm packages bundled into static/js
+node_modules/
+
+# Basemap tiles, fonts and icons (mise run basemap:build)
+/basemap/

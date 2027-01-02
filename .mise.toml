@@ -1,20 +1,21 @@
 [tools]
-rust                     = { version = "stable", profile = "default", components = "rust-analyzer", targets = "wasm32-unknown-unknown" }
-node                     = "lts"
-prek                     = "latest"
-tombi                    = "1.11.2"
-zizmor                   = "latest"
-shellcheck               = "latest"                                                                                                       # used by actionlint
-"cargo:wasm-bindgen-cli" = "0.2.114"
-"cargo:wasm-pack"        = "latest"
-"cargo:cargo-binstall"   = "latest"
-"cargo:cargo-nextest"    = "0.9.129"
-"cargo:cargo-watch"      = "latest"
-"cargo:sqlx-cli"         = { version = "latest", features = "sqlite" }
-"npm:prettier"           = "latest"
-"npm:typescript"         = "latest"
-"npm:esbuild"            = "latest"
-protoc                   = "latest"
+rust                          = { version = "stable", profile = "default", components = "rust-analyzer", targets = "wasm32-unknown-unknown" }
+node                          = "lts"
+prek                          = "latest"
+tombi                         = "1.11.2"
+zizmor                        = "latest"
+shellcheck                    = "latest"                                                                                                       # used by actionlint
+"cargo:wasm-bindgen-cli"      = "0.2.114"
+"cargo:wasm-pack"             = "latest"
+"cargo:cargo-binstall"        = "latest"
+"cargo:cargo-nextest"         = "0.9.129"
+"cargo:cargo-watch"           = "latest"
+"cargo:sqlx-cli"              = { version = "latest", features = "sqlite" }
+"npm:prettier"                = "latest"
+"npm:typescript"              = "latest"
+"npm:esbuild"                 = "latest"
+protoc                        = "latest"
+"github:protomaps/go-pmtiles" = "1.31.2"
 
 [settings]
 experimental   = true
@@ -37,7 +38,8 @@ outputs     = ["target/debug/travel-mapper"]
 description = "Build release binary"
 usage       = 'arg "[args]" var=#true help="Additional arguments passed to cargo build"'
 run         = "cargo build --release ${usage_args:-}"
-sources     = ["Cargo.lock", "Cargo.toml", "src/**/*.rs"]
+depends     = ["client:build"]
+sources     = ["Cargo.lock", "Cargo.toml", "src/**/*.rs", "static/**/*"]
 outputs     = ["target/release/travel-mapper"]
 
 [tasks.dev]
@@ -117,18 +119,33 @@ run         = "wasm-pack build crates/map-wasm --target web --out-dir ../../stat
 sources     = ["crates/map-wasm/src/**/*.rs", "crates/map-wasm/Cargo.toml"]
 outputs     = ["static/wasm/map_wasm_bg.wasm", "static/wasm/map_wasm.js"]
 
+[tasks."client:deps"]
+description = "Install the npm packages bundled into the map scripts"
+run         = "npm ci --ignore-scripts --no-audit --no-fund"
+sources     = ["package.json", "package-lock.json"]
+outputs     = ["node_modules/.package-lock.json"]
+
 [tasks."client:build"]
-description = "Bundle TypeScript map modules into static JS"
+description = "Bundle TypeScript and the map libraries into static JS"
 run         = [
-  "esbuild client/map.ts client/stats-map.ts client/journey-map.ts client/trip-map.ts --bundle --format=esm --outdir=static/js --external:/static/wasm/* --target=es2022",
-  "esbuild client/docs.ts client/nav.ts client/push.ts client/add-journey.ts client/auto-submit.ts client/settings-copy.ts client/sw-register.ts client/edit-panel.ts client/trip-detail.ts client/upcoming-poll.ts client/shared-journey-poll.ts --bundle --format=iife --outdir=static/js --target=es2022",
+  "rm -rf static/js/chunks",
+  "esbuild client/map.ts client/stats-map.ts client/journey-map.ts client/trip-map.ts --bundle --splitting --minify --format=esm --outdir=static/js --public-path=/static/js --chunk-names=chunks/[name]-[hash] --asset-names=chunks/[name]-[hash] --loader:.wasm=file --target=es2022",
+  "esbuild maplibre=node_modules/maplibre-gl/dist/maplibre-gl.css --minify --outdir=static/js",
+  "esbuild client/docs.ts client/nav.ts client/push.ts client/add-journey.ts client/auto-submit.ts client/settings-copy.ts client/sw-register.ts client/edit-panel.ts client/trip-detail.ts client/upcoming-poll.ts client/shared-journey-poll.ts --bundle --minify --format=iife --outdir=static/js --target=es2022",
 ]
-depends     = ["wasm:build"]
-sources     = ["client/**/*.ts"]
-outputs     = ["static/js/map.js", "static/js/stats-map.js", "static/js/journey-map.js", "static/js/trip-map.js", "static/js/docs.js", "static/js/nav.js", "static/js/push.js", "static/js/add-journey.js", "static/js/auto-submit.js", "static/js/settings-copy.js", "static/js/sw-register.js", "static/js/edit-panel.js", "static/js/trip-detail.js", "static/js/upcoming-poll.js", "static/js/shared-journey-poll.js"]
+depends     = ["client:deps", "wasm:build"]
+sources     = ["client/**/*.ts", "package-lock.json", "static/wasm/map_wasm_bg.wasm"]
+outputs     = ["static/js/map.js", "static/js/maplibre.css", "static/js/stats-map.js", "static/js/journey-map.js", "static/js/trip-map.js", "static/js/docs.js", "static/js/nav.js", "static/js/push.js", "static/js/add-journey.js", "static/js/auto-submit.js", "static/js/settings-copy.js", "static/js/sw-register.js", "static/js/edit-panel.js", "static/js/trip-detail.js", "static/js/upcoming-poll.js", "static/js/shared-journey-poll.js"]
+
+[tasks."basemap:build"]
+description = "Download the basemap tiles, fonts and icons into basemap/"
+run         = "scripts/build-basemap.sh"
+outputs     = ["basemap/basemap.pmtiles"]
+sources     = ["scripts/build-basemap.sh"]
 
 [tasks."client:check"]
 description = "Type-check client TypeScript"
+depends     = ["client:deps", "wasm:build"]
 run         = "tsc --noEmit"
 sources     = ["client/**/*.ts", "tsconfig.json"]
 
@@ -162,7 +179,9 @@ hide        = true
 [tasks."ci:package"]
 description = "Package a release binary into a .tar.gz archive"
 usage       = 'arg "<target>" help="Rust target triple"'
-run         = "tar czf travel-mapper-${usage_target}.tar.gz -C target/${usage_target}/release travel_mapper"
+# The server looks for the basemap directory beside its own binary.
+run         = "tar czf travel-mapper-${usage_target}.tar.gz -C target/${usage_target}/release travel_mapper -C ../../.. basemap"
+depends     = ["basemap:build"]
 hide        = true
 
 [tasks."ci:publish"]

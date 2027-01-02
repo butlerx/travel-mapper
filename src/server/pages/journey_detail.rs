@@ -9,6 +9,8 @@ mod rail_section;
 /// Ground transport detail section component.
 mod transport_section;
 
+use crate::server::components::MapAssets;
+use crate::server::routes::static_assets::asset_url;
 use crate::{
     db::{
         self,
@@ -401,14 +403,9 @@ fn JourneyDetailPage(
 
                 <EditForm journey=edit_journey />
 
-                <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css" crossorigin="" />
-                <script src="https://unpkg.com/pmtiles@3/dist/pmtiles.js"></script>
-                <script src="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js"></script>
-                <script src="https://unpkg.com/@protomaps/basemaps@5/dist/basemaps.js"></script>
-                <script type="module" src="/static/map-core.js"></script>
-                <script type="module" src="/static/journey-map.js"></script>
-                <script src="/static/edit-panel.js" defer></script>
-                <script src="/static/settings-copy.js" defer></script>
+                <MapAssets script="js/journey-map.js" />
+                <script src=asset_url("js/edit-panel.js") defer></script>
+                <script src=asset_url("js/settings-copy.js") defer></script>
             </main>
         </Shell>
     }

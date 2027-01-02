@@ -517,7 +517,11 @@ mod tests {
         let app = create_router(test_app_state(test_pool().await));
         let html = get(&app, "/docs", "text/html").await;
         for (path, media, marker) in [
-            ("/static/docs.js", "application/javascript", "/openapi.json"),
+            (
+                "/static/js/docs.js",
+                "application/javascript",
+                "/openapi.json",
+            ),
             (
                 "/static/swagger-ui-bundle.js",
                 "application/javascript",

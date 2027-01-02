@@ -137,6 +137,7 @@ pub(crate) mod test_helpers {
             db_ris_api_key: None,
             db_ris_client_id: None,
             transitland_api_key: None,
+            basemap_dir: "basemap".into(),
             storage_path: None,
             smtp_config: None,
             vapid_private_key: None,

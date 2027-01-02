@@ -12,7 +12,7 @@ pub fn carrier_icon_url(carrier: &str, travel_type: &str, size: u32) -> String {
 
     if carrier.is_empty() {
         return format!(
-            r#"<img src="{fallback}" alt="{travel_type}" width="{size}" height="{size}" style="vertical-align:middle;border-radius:50%;">"#
+            r#"<img src="{fallback}" alt="{travel_type}" width="{size}" height="{size}" class="carrier-icon">"#
         );
     }
 
@@ -20,12 +20,12 @@ pub fn carrier_icon_url(carrier: &str, travel_type: &str, size: u32) -> String {
         let src = format!("https://www.google.com/s2/favicons?domain={domain}&sz=64");
         let escaped = super::geo::escape_html(carrier);
         return format!(
-            r#"<img src="{src}" alt="{escaped}" width="{size}" height="{size}" style="vertical-align:middle;border-radius:50%;" onerror="this.onerror=null;this.src='{fallback}';">"#
+            r#"<img src="{src}" alt="{escaped}" width="{size}" height="{size}" class="carrier-icon" data-fallback="{fallback}">"#
         );
     }
 
     format!(
-        r#"<img src="{fallback}" alt="{travel_type}" width="{size}" height="{size}" style="vertical-align:middle;border-radius:50%;">"#
+        r#"<img src="{fallback}" alt="{travel_type}" width="{size}" height="{size}" class="carrier-icon">"#
     )
 }
 
