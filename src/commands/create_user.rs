@@ -23,10 +23,10 @@ pub struct Args {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("{0}")]
+    #[error(transparent)]
     Crypto(#[from] CryptoError),
 
-    #[error("{0}")]
+    #[error(transparent)]
     Database(#[from] sqlx::Error),
 
     #[error("failed to hash password: {0}")]
@@ -44,7 +44,7 @@ pub enum Error {
     #[error("password cannot be empty")]
     EmptyPassword,
 
-    #[error("{0}")]
+    #[error(transparent)]
     Io(#[from] io::Error),
 }
 

@@ -78,7 +78,7 @@ pub struct Args {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("{0}")]
+    #[error(transparent)]
     Crypto(#[from] CryptoError),
 
     #[error("failed to create database pool: {0}")]

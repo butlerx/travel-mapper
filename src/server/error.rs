@@ -16,8 +16,20 @@ pub(crate) enum AppError {
     #[error("invalid form data: {0}")]
     InvalidForm(#[from] serde_urlencoded::de::Error),
 
-    #[error("{0}")]
-    MissingField(&'static str),
+    #[error("invalid journey start date")]
+    InvalidJourneyStartDate,
+
+    #[error("journey not found")]
+    JourneyNotFound,
+
+    #[error("attachment not found")]
+    AttachmentNotFound,
+
+    #[error("failed to read multipart field")]
+    MultipartField(#[source] axum::extract::multipart::MultipartError),
+
+    #[error("failed to read field bytes")]
+    MultipartBytes(#[source] axum::extract::multipart::MultipartError),
 
     #[error(transparent)]
     InvalidGenericCsv(#[from] crate::integrations::generic_csv::ImportError),
@@ -63,7 +75,11 @@ impl AppError {
         match self {
             Self::InvalidJson(_)
             | Self::InvalidForm(_)
-            | Self::MissingField(_)
+            | Self::InvalidJourneyStartDate
+            | Self::JourneyNotFound
+            | Self::AttachmentNotFound
+            | Self::MultipartField(_)
+            | Self::MultipartBytes(_)
             | Self::InvalidGenericCsv(_)
             | Self::BodyRead(_) => StatusCode::BAD_REQUEST,
             Self::InvalidCredentials => StatusCode::UNAUTHORIZED,

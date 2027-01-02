@@ -855,10 +855,10 @@ impl MultiFormatResponse for JourneyShareCreateResponse {
 fn share_expiry_from_start_date(start_date: &str) -> Result<String, AppError> {
     let date_text = start_date.get(..10).unwrap_or(start_date);
     let departure_date = NaiveDate::parse_from_str(date_text, "%Y-%m-%d")
-        .map_err(|_| AppError::MissingField("invalid journey start date"))?;
+        .map_err(|_| AppError::InvalidJourneyStartDate)?;
     let departure = departure_date
         .and_hms_opt(0, 0, 0)
-        .ok_or(AppError::MissingField("invalid journey start date"))?;
+        .ok_or(AppError::InvalidJourneyStartDate)?;
     Ok((departure + Duration::hours(24))
         .format("%Y-%m-%d %H:%M:%S")
         .to_string())
@@ -1170,15 +1170,15 @@ pub async fn create_handler(
     };
 
     if req.origin.is_empty() || req.destination.is_empty() || req.date.is_empty() {
-        let err = AppError::MissingField("origin, destination, and date are required");
+        let message = "origin, destination, and date are required";
         return if is_form {
             Ok(Web::redirect(&format!(
                 "/journeys/new?error={}",
-                encode_query_value(&err.to_string())
+                encode_query_value(message)
             )))
         } else {
             let format = negotiate_format(&headers);
-            Err(BadRequest::new(err.public_message(), format).into())
+            Err(BadRequest::new(message, format).into())
         };
     }
 
@@ -1441,15 +1441,12 @@ pub async fn update_handler(
     };
 
     if req.origin_name.is_empty() || req.dest_name.is_empty() || req.start_date.is_empty() {
-        let err = AppError::MissingField("origin_name, dest_name, and start_date are required");
+        let message = "origin_name, dest_name, and start_date are required";
         return if is_form {
-            Ok(Web::Redirect(update_form_error_redirect(
-                id,
-                &err.to_string(),
-            )))
+            Ok(Web::Redirect(update_form_error_redirect(id, message)))
         } else {
             let format = negotiate_format(&headers);
-            Err(BadRequest::new(err.public_message(), format).into())
+            Err(BadRequest::new(message, format).into())
         };
     }
 

@@ -56,7 +56,7 @@ pub struct Args {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("{0}")]
+    #[error(transparent)]
     Crypto(#[from] CryptoError),
 
     #[error("database error: {0}")]

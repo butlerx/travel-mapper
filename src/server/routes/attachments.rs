@@ -81,14 +81,14 @@ async fn upload_inner(
     }
     .execute(&state.db)
     .await?
-    .ok_or_else(|| AppError::MissingField("journey not found"))?;
+    .ok_or(AppError::JourneyNotFound)?;
 
     let mut created: Vec<AttachmentResponse> = Vec::new();
 
     while let Some(field) = multipart
         .next_field()
         .await
-        .map_err(|_| AppError::MissingField("failed to read multipart field"))?
+        .map_err(AppError::MultipartField)?
     {
         let original_filename = field.file_name().unwrap_or("upload").to_owned();
 
@@ -101,10 +101,7 @@ async fn upload_inner(
             return Err(AppError::UnsupportedMediaType(content_type));
         }
 
-        let data = field
-            .bytes()
-            .await
-            .map_err(|_| AppError::MissingField("failed to read field bytes"))?;
+        let data = field.bytes().await.map_err(AppError::MultipartBytes)?;
         let size = data.len() as u64;
 
         if size > MAX_FILE_SIZE {
@@ -197,7 +194,7 @@ response_enum! {
 fn attachment_error(error: AppError, format: ResponseFormat) -> AttachmentError {
     match error {
         AppError::StorageDisabled => Failure::<501>::new(error.public_message(), format).into(),
-        AppError::MissingField(_) => BadRequest::new(error.public_message(), format).into(),
+        AppError::AttachmentNotFound => BadRequest::new(error.public_message(), format).into(),
         _ => internal(error, format).into(),
     }
 }
@@ -230,10 +227,10 @@ async fn serve_inner(
     }
     .execute(&state.db)
     .await?
-    .ok_or_else(|| AppError::MissingField("attachment not found"))?;
+    .ok_or(AppError::AttachmentNotFound)?;
 
     if row.hop_id != journey_id {
-        return Err(AppError::MissingField("attachment not found"));
+        return Err(AppError::AttachmentNotFound);
     }
 
     let full_path = base_path.join(&row.storage_path);
@@ -280,10 +277,10 @@ async fn delete_inner(
     }
     .execute(&state.db)
     .await?
-    .ok_or_else(|| AppError::MissingField("attachment not found"))?;
+    .ok_or(AppError::AttachmentNotFound)?;
 
     if row.hop_id != journey_id {
-        return Err(AppError::MissingField("attachment not found"));
+        return Err(AppError::AttachmentNotFound);
     }
 
     let full_path = base_path.join(&row.storage_path);
